@@ -1,0 +1,756 @@
+<!doctype html>
+<html lang="zh-TW" data-lang="zh-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <title>secure-enclave-ssh-key — Signing-Only OpenSSH Key in Apple Secure Enclave</title>
+  <meta name="description" content="Hardware-backed, signing-only OpenSSH (ECDSA NIST P-256) key management and Git signing for macOS Apple Secure Enclave — strict 5-minute auto-sign window, Touch ID / WebAuthn Passkey activation, and zero SSH_AUTH_SOCK exposure." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="primer-header">
+    <div class="primer-header-inner">
+      <div class="repo-breadcrumb">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M6.5 5.5a4 4 0 1 1 2.731 3.795.75.75 0 0 0-.768.18L7.44 10.5H6.25a.75.75 0 0 0-.75.75v1.19l-.06.06H4.25a.75.75 0 0 0-.75.75v1.19l-.06.06H1.75a.25.25 0 0 1-.25-.25v-1.69l5.024-5.023a.75.75 0 0 0 .181-.768A3.995 3.995 0 0 1 6.5 5.5Zm4-5.5a5.5 5.5 0 0 0-5.348 6.788L.22 11.72a.75.75 0 0 0-.22.53v2C0 15.216.784 16 1.75 16h2a.75.75 0 0 0 .53-.22l.5-.5a.75.75 0 0 0 .22-.53V14h.75a.75.75 0 0 0 .53-.22l.5-.5a.75.75 0 0 0 .22-.53V12h.75a.75.75 0 0 0 .53-.22l.932-.932A5.5 5.5 0 1 0 10.5 0Zm.5 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/>
+        </svg>
+        <a href="https://github.com/yongjhih" target="_blank" rel="noopener">yongjhih</a>
+        <span class="sep" aria-hidden="true">/</span>
+        <a class="repo-name" href="#overview">secure-enclave-ssh-key</a>
+        <span class="label">v0.1.0</span>
+      </div>
+
+      <div class="header-controls">
+        <div class="segmented-control" role="group" aria-label="Language">
+          <button type="button" data-set-lang="zh-TW" aria-pressed="true">繁中</button>
+          <button type="button" data-set-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <a class="btn" href="https://github.com/yongjhih/secure-enclave-ssh-key" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <div class="docs-shell">
+    <aside class="sidebar" aria-label="Documentation navigation">
+      <div class="nav-group-title">
+        <span class="lang-zh">文件導覽</span>
+        <span class="lang-en">On this page</span>
+      </div>
+      <ul class="nav-list">
+        <li><a href="#overview" aria-current="location"><span class="lang-zh">總覽與驗證範例</span><span class="lang-en">Overview</span></a></li>
+        <li><a href="#scenarios"><span class="lang-zh">六大應用場景</span><span class="lang-en">Application Scenarios</span></a></li>
+        <li><a href="#architecture"><span class="lang-zh">架構與純簽章隔離</span><span class="lang-en">Architecture &amp; Isolation</span></a></li>
+        <li><a href="#modes"><span class="lang-zh">安全模式與比較</span><span class="lang-en">Security Modes</span></a></li>
+        <li><a href="#quickstart"><span class="lang-zh">快速開始</span><span class="lang-en">Quick Start</span></a></li>
+        <li><a href="#containers"><span class="lang-zh">Docker / Devcontainer</span><span class="lang-en">Docker &amp; Devcontainer</span></a></li>
+        <li><a href="#cli"><span class="lang-zh">CLI 指令參考</span><span class="lang-en">CLI Reference</span></a></li>
+        <li><a href="covpages/"><span class="lang-zh">覆蓋率報告 (covpages)</span><span class="lang-en">Coverage (covpages)</span></a></li>
+      </ul>
+
+      <div class="sidebar-meta">
+        <div class="sidebar-meta-row">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0Zm3.78 5.22a.75.75 0 0 0-1.06 0L7 8.94 5.28 7.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.06 0l4.25-4.25a.75.75 0 0 0 0-1.06Z"/></svg>
+          <span>RFC 5656 · SSHSIG</span>
+        </div>
+        <div class="sidebar-meta-row">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 4a4 4 0 0 1 8 0v2h.25c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25v-5.5C2 6.784 2.784 6 3.75 6H4Zm8.25 3.5h-8.5a.25.25 0 0 0-.25.25v5.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25ZM10.5 6V4a2.5 2.5 0 1 0-5 0v2Z"/></svg>
+          <span>No SSH_AUTH_SOCK</span>
+        </div>
+        <div class="sidebar-meta-row">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm7-3.25v2.992l2.028.812a.75.75 0 0 1-.557 1.392l-2.5-1A7.51.751 0 0 1 7 8.25v-3.5a.75.75 0 0 1 1.5 0Z"/></svg>
+          <span>Max TTL: 300s (5 min)</span>
+        </div>
+      </div>
+    </aside>
+
+    <main class="content">
+      <!-- Overview -->
+      <section id="overview" class="page-intro">
+        <h1>
+          <span class="lang-zh">把純簽章 SSH 金鑰鎖進 Apple Secure Enclave，不開 SSH_AUTH_SOCK</span>
+          <span class="lang-en">Signing-Only OpenSSH Keys Backed by Apple Secure Enclave</span>
+        </h1>
+        <p class="lead">
+          <span class="lang-zh">
+            <code>se-ssh-key</code> 是零外部相依的 macOS Swift CLI：私鑰在 Apple Secure Enclave 內產生且永不匯出，透過 Git 原生 <code>gpg.ssh.program</code> 產出標準 <code>SSHSIG</code>（ECDSA NIST P-256）簽章；完全不暴露 <code>SSH_AUTH_SOCK</code>，完美契合禁用 SSH Clone 的企業 Repo，並具備最長 5 分鐘硬體視窗與 Touch ID / WebAuthn Passkey 激活。
+          </span>
+          <span class="lang-en">
+            <code>se-ssh-key</code> is a zero-dependency macOS Swift CLI that binds non-exportable ECDSA NIST P-256 keys inside Apple Secure Enclave and outputs standard OpenSSH <code>SSHSIG</code> signatures via Git's <code>gpg.ssh.program</code> — with zero <code>SSH_AUTH_SOCK</code> exposure, a strict ≤5-minute hardware auto-sign window, and Touch ID / WebAuthn Passkey activation.
+          </span>
+        </p>
+
+        <div class="intro-actions">
+          <a class="btn btn-primary" href="#quickstart">
+            <span class="lang-zh">快速開始</span>
+            <span class="lang-en">Get started</span>
+          </a>
+          <a class="btn" href="#scenarios">
+            <span class="lang-zh">查看應用場景</span>
+            <span class="lang-en">Application scenarios</span>
+          </a>
+          <a class="btn" href="covpages/">
+            <span class="lang-zh">覆蓋率報告 (covpages)</span>
+            <span class="lang-en">Coverage (covpages)</span>
+          </a>
+          <a class="btn" href="https://github.com/yongjhih/secure-enclave-ssh-key/blob/main/README.zh-TW.md" target="_blank" rel="noopener">
+            <span class="lang-zh">閱讀中文 README</span>
+            <span class="lang-en">README (zh-TW)</span>
+          </a>
+        </div>
+
+        <!-- Authentic GitHub Primer Commit Verification Artifact -->
+        <div class="primer-box" aria-label="Verified GitHub commit signature example">
+          <div class="primer-box-header">
+            <div class="commit-main">
+              <div class="commit-title">feat: implement secure-enclave-ssh-key (se-ssh-key)</div>
+              <div class="commit-sub">
+                <span>Yongjhih Chen</span>
+                <span>committed via <code>se-ssh-key</code></span>
+              </div>
+            </div>
+            <div class="commit-badges">
+              <span class="label label-verified">
+                <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>
+                Verified
+              </span>
+              <span class="commit-sha">2e05001</span>
+            </div>
+          </div>
+          <div class="primer-box-row verified-detail">
+            <dl class="verified-kv">
+              <dt><span class="lang-zh">簽章金鑰硬體</span><span class="lang-en">Hardware keystore</span></dt>
+              <dd>Apple Secure Enclave (NIST P-256)</dd>
+            </dl>
+            <dl class="verified-kv">
+              <dt><span class="lang-zh">SSH 金鑰指紋</span><span class="lang-en">SSH key fingerprint</span></dt>
+              <dd>SHA256:xMFcEkL6zwJzW4duS9mc2QKHVbKVjcf9e/UKB8tqTns</dd>
+            </dl>
+            <dl class="verified-kv">
+              <dt><span class="lang-zh">隔離邊界</span><span class="lang-en">Isolation boundary</span></dt>
+              <dd>Signing-only · SSHSIG preamble · No SSH_AUTH_SOCK</dd>
+            </dl>
+            <dl class="verified-kv">
+              <dt><span class="lang-zh">自動簽章視窗 / 激活</span><span class="lang-en">Auto-sign / Activation</span></dt>
+              <dd>&lt;= 300s · Touch ID / WebAuthn Passkey</dd>
+            </dl>
+          </div>
+        </div>
+      </section>
+
+      <!-- Six Application Scenarios -->
+      <section id="scenarios" class="doc-section">
+        <h2>
+          <span class="lang-zh">六大應用場景</span>
+          <span class="lang-en">Application Scenarios</span>
+        </h2>
+        <p>
+          <span class="lang-zh">從強制 HTTPS Clone 的企業內網 Repo、AI 開發助手護欄到高頻 rebase，<code>se-ssh-key</code> 同時做到零 SSH 連線暴露與無痛硬體簽章。</span>
+          <span class="lang-en">From HTTPS-only internal repos and AI agent guardrails to high-velocity rebases, <code>se-ssh-key</code> pairs strict signing-only isolation with uninterrupted local flow.</span>
+        </p>
+
+        <div class="primer-box">
+          <!-- Scenario 1 -->
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Zm.61 1.429a.25.25 0 0 0-.153 0l-5.25 1.68a.25.25 0 0 0-.174.238V7c0 1.358.275 2.666 1.057 3.86.784 1.194 2.121 2.34 4.366 3.297a.196.196 0 0 0 .154 0c2.245-.956 3.582-2.104 4.366-3.298C13.225 9.666 13.5 8.36 13.5 7V3.48a.251.251 0 0 0-.174-.237l-5.25-1.68Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">企業內部 Repo 禁用 SSH Clone，但要求硬體級 Commit 簽章</span>
+                    <span class="lang-en">HTTPS-Only Internal Repos with Hardware Commit Signing</span>
+                  </h3>
+                  <span class="label label-verified">Signing-Only</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">企業常強制透過 HTTPS + SSO / 短效 Token 存取內部 Repo、禁止 SSH Clone，但仍需驗證 Commit 作者身份。<code>se-ssh-key</code> 不實作 <code>SSH_AUTH_SOCK</code>，只在 <code>gpg.ssh.program</code> 攔截 <code>-Y sign</code> 並強制檢查 <code>SSHSIG</code> 前綴，確保此金鑰 100% 無法用於 <code>ssh</code> 登入或 <code>git clone</code>。</span>
+                  <span class="lang-en">Organizations often disable SSH Git transport (enforcing HTTPS + SSO/Token) while requiring signed commits. <code>se-ssh-key</code> never exposes <code>SSH_AUTH_SOCK</code> and cryptographically enforces the <code>SSHSIG</code> preamble, making SSH login or clone authentication impossible.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <span class="lang-zh"><strong>平台註冊：</strong><code>se-ssh-key export-public | gh ssh-key add --type signing -t "Mac SE" -</code></span>
+                  <span class="lang-en"><strong>GitHub Signing Key:</strong> <code>se-ssh-key export-public | gh ssh-key add --type signing -t "Mac SE" -</code></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scenario 2 -->
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.75 7.5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5a.75.75 0 0 1 .75-.75Zm5.25.75a.75.75 0 0 0-1.5 0v1.5a.75.75 0 0 0 1.5 0v-1.5Z"/><path d="M6.25 0h2A.75.75 0 0 1 9 .75V3.5h3.25a2.25 2.25 0 0 1 2.25 2.25V8h.75a.75.75 0 0 1 0 1.5h-.75v2.75a2.25 2.25 0 0 1-2.25 2.25h-8.5a2.25 2.25 0 0 1-2.25-2.25V9.5H.75a.75.75 0 0 1 0-1.5h.75V5.75A2.25 2.25 0 0 1 3.75 3.5H7.5v-2H6.25a.75.75 0 0 1 0-1.5ZM3.75 5a.75.75 0 0 0-.75.75v6.5c0 .414.336.75.75.75h8.5a.75.75 0 0 0 .75-.75v-6.5a.75.75 0 0 0-.75-.75h-8.5Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">AI Coding Agent 與自動化工作流護欄</span>
+                    <span class="lang-en">Guardrails for AI Coding Agents &amp; Automated Workflows</span>
+                  </h3>
+                  <span class="label label-accent">AI Agents</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">搭配 Antigravity、Claude Code、Codex 送出 commit 時，開啟最多 5 分鐘硬體視窗即可流暢簽章；時間一到自動呼叫 <code>LAContext.invalidate()</code> 上鎖，離開座位也能用 <code>se-ssh-key lock</code> 立即失效。</span>
+                  <span class="lang-en">Activate a supervised ≤5-minute window once while working with AI coding agents; the session automatically invalidates on timeout (or immediately via <code>se-ssh-key lock</code>) so background processes can never sign unattended.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <span class="lang-zh"><strong>建議指令：</strong><code>se-ssh-key init --ttl 300 --setup-git</code>，離開座位前執行 <code>se-ssh-key lock</code>。</span>
+                  <span class="lang-en"><strong>Recommended:</strong> <code>se-ssh-key init --ttl 300 --setup-git</code>; run <code>se-ssh-key lock</code> when stepping away.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scenario 3 -->
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 5.372v.878c0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75v-.878a2.25 2.25 0 1 1 1.5 0v.878a2.25 2.25 0 0 1-2.25 2.25h-1.5v2.128a2.251 2.251 0 1 1-1.5 0V8.5h-1.5A2.25 2.25 0 0 1 3.5 6.25v-.878a2.25 2.25 0 1 1 1.5 0ZM5 3.25a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Zm6.75.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm-3 8.75a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">免安裝 GnuPG、高頻 <code>git rebase</code> 批次重簽</span>
+                    <span class="lang-en">Zero GnuPG Overhead &amp; High-Velocity <code>git rebase</code></span>
+                  </h3>
+                  <span class="label">Git Rebase</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">告別 <code>gpg-agent</code>、<code>GPG_TTY</code> 與 Keyring 維護。首筆 commit 觸發一次 Touch ID 後，5 分鐘內整批 <code>git rebase -i</code> 或 <code>cherry-pick</code> 在毫秒內完成硬體簽章，並以純文字 <code>allowed_signers</code> 即時驗章。</span>
+                  <span class="lang-en">Zero <code>gpg-agent</code> or <code>GPG_TTY</code> friction. Activate once on the first commit and sign an entire interactive rebase in milliseconds, verified locally via a plain-text <code>allowed_signers</code> file.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <span class="lang-zh"><strong>本地驗證：</strong><code>git log --show-signature -n 5</code></span>
+                  <span class="lang-en"><strong>Local verification:</strong> <code>git log --show-signature -n 5</code></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scenario 4 -->
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M10.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm.061 3.073a4 4 0 1 0-5.123 0 6.004 6.004 0 0 0-3.431 5.142.75.75 0 0 0 1.498.07 4.5 4.5 0 0 1 8.99 0 .75.75 0 1 0 1.498-.07 6.005 6.005 0 0 0-3.432-5.142Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">Passkey 生態串接與闔蓋外接螢幕工作流</span>
+                    <span class="lang-en">Passkey Ecosystem (iCloud / 1Password / YubiKey) &amp; Clamshell Mode</span>
+                  </h3>
+                  <span class="label label-attention">2FA / Hybrid</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">內建純 Swift WebAuthn ES256 驗證器：在嚴格 <code>touchid</code> 模式作為 <strong>Passkey + Touch ID 雙因子 2FA</strong>；在 <code>hybrid</code> 模式可單獨以 iCloud Keychain、1Password 或 YubiKey Passkey 激活視窗，適合 MacBook 闔蓋外接螢幕開發。</span>
+                  <span class="lang-en">Built-in CBOR/ES256 WebAuthn verifier supports <strong>Passkey + Touch ID 2FA</strong> in strict <code>touchid</code> mode, or single-step Passkey activation in <code>hybrid</code> mode (ideal for clamshell MacBook setups).</span>
+                </p>
+                <div class="scenario-cmd">
+                  <span class="lang-zh"><strong>啟用指令：</strong><code>se-ssh-key passkey register</code> + <code>se-ssh-key config --prefer-auth passkey</code></span>
+                  <span class="lang-en"><strong>Configure:</strong> <code>se-ssh-key passkey register</code> + <code>se-ssh-key config --prefer-auth passkey</code></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scenario 5 -->
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 7.775V2.75C1 1.784 1.784 1 2.75 1h5.025c.464 0 .91.184 1.238.513l6.25 6.25a1.75 1.75 0 0 1 0 2.474l-5.026 5.026a1.75 1.75 0 0 1-2.474 0l-6.25-6.25A1.752 1.752 0 0 1 1 7.775Zm1.5 0c0 .066.026.13.073.177l6.25 6.25a.25.25 0 0 0 .354 0l5.025-5.025a.25.25 0 0 0 0-.354l-6.25-6.25a.25.25 0 0 0-.177-.073H2.75a.25.25 0 0 0-.25.25ZM6 5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">Release Tag 與任意檔案 / Artifact 簽章驗章</span>
+                    <span class="lang-en">Signed Release Tags &amp; Standalone Artifact Signing</span>
+                  </h3>
+                  <span class="label">Releases</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">除了 <code>git tag -s</code>，內建 <code>se-ssh-key sign</code> 與 <code>se-ssh-key verify</code>，並與 OpenSSH 原生 <code>ssh-keygen -Y verify</code> 完全相容，可為任意 release tarball 或二進位檔加上硬體簽章與自訂 namespace。</span>
+                  <span class="lang-en">Beyond <code>git tag -s</code>, sign and verify arbitrary release tarballs or binaries with custom namespaces via <code>se-ssh-key sign</code> / <code>verify</code>, 100% compatible with standard <code>ssh-keygen -Y verify</code>.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <code>se-ssh-key sign -n release app.tar.gz &amp;&amp; se-ssh-key verify -n release -s app.tar.gz.sig app.tar.gz</code>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Scenario 6 -->
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.75 1h12.5c.966 0 1.75.784 1.75 1.75v9.5A1.75 1.75 0 0 1 14.25 14H8.061l-2.574 2.573A1.458 1.458 0 0 1 3 15.543V14H1.75A1.75 1.75 0 0 1 0 12.25v-9.5C0 1.784.784 1 1.75 1ZM1.5 2.75v9.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h6.5a.25.25 0 0 0 .25-.25v-9.5a.25.25 0 0 0-.25-.25H1.75a.25.25 0 0 0-.25.25Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">與既有 SSH 金鑰無痛共存與單一 Repo 漸進導入</span>
+                    <span class="lang-en">Drop-In Coexistence &amp; Per-Repo Rollout</span>
+                  </h3>
+                  <span class="label">Drop-in</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">作為 <code>gpg.ssh.program</code> 時只攔截匹配 Secure Enclave 公鑰的 <code>-Y sign</code> 請求；其餘 <code>-Y verify</code>、<code>-Y find-principals</code> 或指定其他 SSH 金鑰（如 YubiKey <code>ed25519-sk</code>）會自動 <code>execv</code> 交還系統 <code>/usr/bin/ssh-keygen</code>。</span>
+                  <span class="lang-en">Intercepts only <code>-Y sign</code> calls matching your Secure Enclave public key; verification and any other signing keys (such as YubiKey <code>ed25519-sk</code>) transparently delegate via <code>execv</code> to system <code>ssh-keygen</code>.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <span class="lang-zh"><strong>單一專案試用：</strong><code>se-ssh-key setup-git --local</code></span>
+                  <span class="lang-en"><strong>Per-repo rollout:</strong> <code>se-ssh-key setup-git --local</code></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Architecture & Isolation -->
+      <section id="architecture" class="doc-section">
+        <h2>
+          <span class="lang-zh">架構與純簽章隔離原理</span>
+          <span class="lang-en">Architecture &amp; Signing-Only Isolation</span>
+        </h2>
+        <p>
+          <span class="lang-zh">CLI 與本機 agent 僅透過同使用者的內部 JSON Unix Socket（<code>0600</code> + <code>getpeereid</code>）溝通，絕不啟動 <code>SSH_AUTH_SOCK</code>；底層強制檢查 <code>SSHSIG</code> 前綴且已激活視窗硬性限制在 300 秒內。</span>
+          <span class="lang-en">The CLI talks to a private per-user Unix socket (<code>0600</code> + <code>getpeereid</code> UID check) and never exposes <code>SSH_AUTH_SOCK</code>. The daemon enforces the <code>SSHSIG</code> preamble and strictly caps sessions at 300 seconds.</span>
+        </p>
+
+        <div class="primer-box">
+          <div class="primer-box-header">
+            <strong><span class="lang-zh">SSHSIG 簽章與超時激活資料流</span><span class="lang-en">SSHSIG Signing &amp; Timeout Re-activation Flow</span></strong>
+            <span class="label">No SSH_AUTH_SOCK · CryptoKit</span>
+          </div>
+          <div class="arch-body">
+            <svg class="arch-svg" viewBox="0 0 880 264" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="se-ssh-key architecture diagram">
+              <defs>
+                <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent-fg)" />
+                </marker>
+                <marker id="arrSub" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--fg-muted)" />
+                </marker>
+                <marker id="arrOk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success-fg)" />
+                </marker>
+              </defs>
+
+              <rect x="8" y="24" width="144" height="72" rx="6" fill="var(--bg-muted)" stroke="var(--border-default)" stroke-width="1.25" />
+              <text x="80" y="54" text-anchor="middle" fill="var(--fg-default)" font-family="ui-monospace, monospace" font-size="12.5" font-weight="600">git commit -S</text>
+              <text x="80" y="75" text-anchor="middle" fill="var(--fg-muted)" font-family="sans-serif" font-size="11">-Y sign -n git -f</text>
+
+              <line x1="152" y1="60" x2="202" y2="60" stroke="var(--accent-fg)" stroke-width="1.75" marker-end="url(#arr)" />
+
+              <rect x="208" y="24" width="158" height="72" rx="6" fill="var(--bg-muted)" stroke="var(--accent-muted)" stroke-width="1.5" />
+              <text x="287" y="54" text-anchor="middle" fill="var(--fg-default)" font-family="ui-monospace, monospace" font-size="12.5" font-weight="600">se-ssh-key CLI</text>
+              <text x="287" y="75" text-anchor="middle" fill="var(--fg-muted)" font-family="sans-serif" font-size="11">SSHSIG v1 encoder</text>
+
+              <line x1="287" y1="96" x2="287" y2="174" stroke="var(--fg-muted)" stroke-width="1.25" stroke-dasharray="4 3" marker-end="url(#arrSub)" />
+              <text x="296" y="140" fill="var(--fg-muted)" font-family="ui-monospace, monospace" font-size="10.5">-Y verify / other keys</text>
+
+              <rect x="208" y="180" width="158" height="62" rx="6" fill="var(--bg-default)" stroke="var(--border-default)" stroke-width="1.25" />
+              <text x="287" y="207" text-anchor="middle" fill="var(--fg-default)" font-family="ui-monospace, monospace" font-size="12" font-weight="600">system ssh-keygen</text>
+              <text x="287" y="226" text-anchor="middle" fill="var(--fg-muted)" font-family="sans-serif" font-size="10.5">transparent execv</text>
+
+              <line x1="366" y1="60" x2="430" y2="60" stroke="var(--accent-fg)" stroke-width="1.75" marker-end="url(#arr)" />
+              <text x="398" y="51" text-anchor="middle" fill="var(--fg-muted)" font-family="ui-monospace, monospace" font-size="10">0600 sock</text>
+
+              <rect x="436" y="18" width="204" height="84" rx="6" fill="var(--bg-muted)" stroke="var(--accent-muted)" stroke-width="1.5" />
+              <text x="538" y="45" text-anchor="middle" fill="var(--fg-default)" font-family="ui-monospace, monospace" font-size="12.5" font-weight="600">se-ssh-key agent</text>
+              <text x="538" y="66" text-anchor="middle" fill="var(--accent-fg)" font-family="ui-monospace, monospace" font-size="11" font-weight="600">SSHSIG guard · TTL &lt;= 300s</text>
+              <text x="538" y="85" text-anchor="middle" fill="var(--fg-muted)" font-family="sans-serif" font-size="10.5">UID check · LAContext cache</text>
+
+              <line x1="538" y1="102" x2="538" y2="174" stroke="var(--accent-fg)" stroke-width="1.5" marker-end="url(#arr)" />
+              <text x="547" y="140" fill="var(--attention-fg)" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600">if locked / expired</text>
+
+              <rect x="436" y="180" width="204" height="62" rx="6" fill="var(--attention-subtle)" stroke="var(--attention-muted)" stroke-width="1.25" />
+              <text x="538" y="207" text-anchor="middle" fill="var(--fg-default)" font-family="sans-serif" font-size="12" font-weight="600">Touch ID / WebAuthn Passkey</text>
+              <text x="538" y="226" text-anchor="middle" fill="var(--fg-muted)" font-family="sans-serif" font-size="10.5">auto-returns focus to terminal</text>
+
+              <line x1="640" y1="60" x2="690" y2="60" stroke="var(--accent-fg)" stroke-width="1.75" marker-end="url(#arr)" />
+
+              <rect x="696" y="18" width="176" height="84" rx="6" fill="var(--accent-subtle)" stroke="var(--accent-muted)" stroke-width="1.5" />
+              <text x="784" y="45" text-anchor="middle" fill="var(--fg-default)" font-family="sans-serif" font-size="12.5" font-weight="600">Apple Secure Enclave</text>
+              <text x="784" y="66" text-anchor="middle" fill="var(--accent-fg)" font-family="ui-monospace, monospace" font-size="11" font-weight="600">Non-exportable P-256</text>
+              <text x="784" y="85" text-anchor="middle" fill="var(--fg-muted)" font-family="sans-serif" font-size="10.5">Hardware UID sealed</text>
+
+              <line x1="784" y1="102" x2="784" y2="174" stroke="var(--success-fg)" stroke-width="1.75" marker-end="url(#arrOk)" />
+
+              <rect x="696" y="180" width="176" height="62" rx="6" fill="var(--success-subtle)" stroke="var(--success-muted)" stroke-width="1.25" />
+              <text x="784" y="207" text-anchor="middle" fill="var(--success-fg)" font-family="sans-serif" font-size="12.5" font-weight="600">GitHub Verified</text>
+              <text x="784" y="226" text-anchor="middle" fill="var(--fg-muted)" font-family="ui-monospace, monospace" font-size="10.5">ssh-keygen -Y verify: Good</text>
+            </svg>
+          </div>
+        </div>
+
+        <details class="primer-details">
+          <summary>
+            <svg class="chevron" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>
+            <span class="lang-zh">為什麼 <code>se-ssh-key</code> 不使用 <code>SSH_AUTH_SOCK</code>？如何保證無法用來 SSH Clone？</span>
+            <span class="lang-en">Why does <code>se-ssh-key</code> avoid <code>SSH_AUTH_SOCK</code>, and how is SSH clone prevented?</span>
+          </summary>
+          <div class="primer-details-body">
+            <p class="lang-zh">
+              傳統 Secure Enclave SSH 工具（如 Secretive）透過標準 <code>SSH_AUTH_SOCK</code> 同時服務 <code>ssh</code> 連線、<code>git clone</code> 與 Git 簽章。一旦設定環境變數，任何 SSH Client 都會嘗試使用該金鑰登入遠端伺服器。<code>se-ssh-key</code> 採用兩層隔離：<strong>(1) 協議層</strong>不實作 SSH Agent 協議，只對接 Git 的 <code>gpg.ssh.program</code>；<strong>(2) 密碼學層</strong>在 <code>AgentSession.sign</code> 強制驗證 payload 必須以 6-byte <code>"SSHSIG"</code> 開頭，從根源杜絕簽署 <code>SSH_MSG_USERAUTH_REQUEST</code> 登入挑戰。
+            </p>
+            <p class="lang-en">
+              General-purpose Secure Enclave SSH agents (like Secretive) expose a standard <code>SSH_AUTH_SOCK</code> usable by both <code>ssh</code>/<code>git clone</code> and Git signing. <code>se-ssh-key</code> enforces two isolation layers: <strong>(1) Protocol layer</strong> — no SSH agent socket is ever exposed; it integrates strictly with Git's <code>gpg.ssh.program</code>; <strong>(2) Cryptographic layer</strong> — <code>AgentSession.sign</code> rejects any payload not prefixed with the 6-byte <code>"SSHSIG"</code> magic, making SSH login/clone challenge signing impossible.
+            </p>
+          </div>
+        </details>
+      </section>
+
+      <!-- Security Modes & Comparison -->
+      <section id="modes" class="doc-section">
+        <h2>
+          <span class="lang-zh">安全模式與方案比較</span>
+          <span class="lang-en">Security Modes &amp; Comparison</span>
+        </h2>
+        <p>
+          <span class="lang-zh">兩種模式都把私鑰鎖在 Apple Secure Enclave 晶片中不可匯出，並同樣禁止 <code>SSH_AUTH_SOCK</code> 暴露。</span>
+          <span class="lang-en">Both modes keep private keys non-exportable inside Apple Secure Enclave with strict signing-only isolation.</span>
+        </p>
+
+        <div class="underline-nav" role="tablist" aria-label="Authentication modes">
+          <button type="button" role="tab" id="tab-touchid" aria-controls="panel-touchid" aria-selected="true" tabindex="0">
+            <code>--auth-mode touchid</code>
+            <span class="label label-accent"><span class="lang-zh">預設</span><span class="lang-en">Default</span></span>
+          </button>
+          <button type="button" role="tab" id="tab-hybrid" aria-controls="panel-hybrid" aria-selected="false" tabindex="-1">
+            <code>--auth-mode hybrid</code>
+            <span class="label"><span class="lang-zh">Passkey 單次激活</span><span class="lang-en">Standalone Passkey</span></span>
+          </button>
+        </div>
+
+        <div id="panel-touchid" class="primer-box mode-panel" role="tabpanel" aria-labelledby="tab-touchid">
+          <div class="primer-box-row">
+            <ul>
+              <li>
+                <span class="lang-zh">Secure Enclave 金鑰內嵌硬體 <code>[.privateKeyUsage, .userPresence]</code> ACL，由 Apple 安全晶片層強制驗證。</span>
+                <span class="lang-en">Secure Enclave key carries hardware-enforced <code>[.privateKeyUsage, .userPresence]</code> ACL verified by Apple Credential Manager.</span>
+              </li>
+              <li>
+                <span class="lang-zh">沒有經由 Touch ID / Apple Watch / 系統密碼核發的有效 <code>LAContext</code>，安全晶片直接拒絕簽章。</span>
+                <span class="lang-en">Even a compromised local daemon cannot sign without an ACM-verified <code>LAContext</code>.</span>
+              </li>
+              <li>
+                <span class="lang-zh">搭配 <code>--prefer-auth passkey</code> 時執行 <strong>2FA 雙因子激活（Passkey + Touch ID）</strong>，激活後 5 分鐘內自動簽章。</span>
+                <span class="lang-en">With <code>--prefer-auth passkey</code>, enforces <strong>2FA (WebAuthn Passkey + Touch ID)</strong> once per ≤5-minute window.</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div id="panel-hybrid" class="primer-box mode-panel" role="tabpanel" aria-labelledby="tab-hybrid" hidden>
+          <div class="primer-box-row">
+            <ul>
+              <li>
+                <span class="lang-zh">私鑰同樣在 Apple Secure Enclave 產生並以硬體 UID 封裝（<code>[.privateKeyUsage]</code>），永不匯出。</span>
+                <span class="lang-en">Private key is still hardware-bound and non-exportable inside Apple Secure Enclave (<code>[.privateKeyUsage]</code>).</span>
+              </li>
+              <li>
+                <span class="lang-zh">超時後可<strong>單獨以 WebAuthn / FIDO2 Passkey</strong>（或單獨以 Touch ID）一次激活 5 分鐘視窗。</span>
+                <span class="lang-en">Re-activate each ≤5-minute window in a single step with <strong>either</strong> WebAuthn/FIDO2 Passkey <strong>or</strong> Touch ID.</span>
+              </li>
+              <li>
+                <span class="lang-zh">特別適合 MacBook 闔蓋外接螢幕（Clamshell mode），搭配 YubiKey、1Password 或手機 Passkey 開發。</span>
+                <span class="lang-en">Ideal for clamshell MacBook workstations using YubiKey, 1Password, or cross-device Passkeys.</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th><span class="lang-zh">方案</span><span class="lang-en">Approach</span></th>
+                <th><span class="lang-zh">私鑰存 Secure Enclave</span><span class="lang-en">Secure Enclave Key</span></th>
+                <th><span class="lang-zh">不暴露 SSH_AUTH_SOCK</span><span class="lang-en">Signing-Only Isolation</span></th>
+                <th><span class="lang-zh">自動簽章視窗（≤5m）</span><span class="lang-en">Auto-Sign Window</span></th>
+                <th><span class="lang-zh">Passkey / WebAuthn</span><span class="lang-en">Passkey Activation</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong><code>se-ssh-key</code></strong></td>
+                <td class="status-yes"><span class="lang-zh">是（NIST P-256）</span><span class="lang-en">Yes (NIST P-256)</span></td>
+                <td class="status-yes"><span class="lang-zh">是（SSHSIG 隔離）</span><span class="lang-en">Yes (SSHSIG guard)</span></td>
+                <td class="status-yes"><span class="lang-zh">是（上限 300s）</span><span class="lang-en">Yes (300s cap)</span></td>
+                <td class="status-yes"><span class="lang-zh">是（內建 ES256）</span><span class="lang-en">Yes (built-in ES256)</span></td>
+              </tr>
+              <tr>
+                <td><a href="https://yongjhih.github.io/secure-enclave-gpg/" target="_blank" rel="noopener"><code>se-gpg</code></a></td>
+                <td class="status-yes"><span class="lang-zh">是（NIST P-256）</span><span class="lang-en">Yes (NIST P-256)</span></td>
+                <td class="status-yes"><span class="lang-zh">是（OpenPGP）</span><span class="lang-en">Yes (OpenPGP)</span></td>
+                <td class="status-yes"><span class="lang-zh">是（上限 300s）</span><span class="lang-en">Yes (300s cap)</span></td>
+                <td class="status-yes"><span class="lang-zh">是（內建 ES256）</span><span class="lang-en">Yes (built-in ES256)</span></td>
+              </tr>
+              <tr>
+                <td><code>Secretive</code></td>
+                <td class="status-yes"><span class="lang-zh">是（NIST P-256）</span><span class="lang-en">Yes (NIST P-256)</span></td>
+                <td class="status-no"><span class="lang-zh">否（開放 socket.ssh）</span><span class="lang-en">No (exposes socket.ssh)</span></td>
+                <td class="status-no"><span class="lang-zh">否（每次或永不）</span><span class="lang-en">No (always or never)</span></td>
+                <td class="status-no"><span class="lang-zh">否</span><span class="lang-en">No</span></td>
+              </tr>
+              <tr>
+                <td>YubiKey (<code>ed25519-sk</code>)</td>
+                <td class="status-no"><span class="lang-zh">外接硬體</span><span class="lang-en">External token</span></td>
+                <td class="status-yes"><span class="lang-zh">可隔離</span><span class="lang-en">Optional</span></td>
+                <td class="status-no"><span class="lang-zh">否（每次觸碰）</span><span class="lang-en">No (touch per sign)</span></td>
+                <td class="status-no"><span class="lang-zh">否</span><span class="lang-en">No</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Quick Start -->
+      <section id="quickstart" class="doc-section">
+        <h2>
+          <span class="lang-zh">快速開始</span>
+          <span class="lang-en">Quick Start</span>
+        </h2>
+        <p>
+          <span class="lang-zh">需要 macOS 13+（Apple Silicon 或具 T2 晶片之 Mac）與 Xcode Command Line Tools，免付費 Apple Developer 憑證，無需安裝 GnuPG。</span>
+          <span class="lang-en">Requires macOS 13+ with Apple Secure Enclave and Xcode Command Line Tools (Swift 5.10+). No Apple Developer certificate or GnuPG required.</span>
+        </p>
+
+        <div class="step-block">
+          <div class="step-heading">
+            <span class="lang-zh">1. 編譯並安裝至 <code>~/.local/bin/se-ssh-key</code></span>
+            <span class="lang-en">1. Build &amp; install to <code>~/.local/bin/se-ssh-key</code></span>
+          </div>
+          <div class="copyable">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="code-install" aria-label="Copy build and install commands">
+                <svg class="icon-copy" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 16h-7.5A1.75 1.75 0 0 1 5 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>
+                <svg class="icon-check" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre tabindex="0"><code id="code-install">git clone https://github.com/yongjhih/secure-enclave-ssh-key.git
+cd secure-enclave-ssh-key
+swift build -c release
+mkdir -p ~/.local/bin
+install -m 755 .build/release/se-ssh-key ~/.local/bin/se-ssh-key</code></pre>
+          </div>
+        </div>
+
+        <div class="step-block">
+          <div class="step-heading">
+            <span class="lang-zh">2. 產生 Secure Enclave SSH 簽章金鑰並自動設定 Git</span>
+            <span class="lang-en">2. Initialize Secure Enclave SSH signing key &amp; configure Git</span>
+          </div>
+          <div class="copyable">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="code-init" aria-label="Copy init commands">
+                <svg class="icon-copy" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 16h-7.5A1.75 1.75 0 0 1 5 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>
+                <svg class="icon-check" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre tabindex="0"><code id="code-init"># Strict hardware .userPresence mode (default 300s = 5 min)
+se-ssh-key init --setup-git
+
+# Or hybrid mode (standalone Passkey OR Touch ID unlock)
+se-ssh-key init --auth-mode hybrid --setup-git</code></pre>
+          </div>
+        </div>
+
+        <div class="step-block">
+          <div class="step-heading">
+            <span class="lang-zh">3. 上傳為 GitHub Signing Key（非 Authentication Key）並選用註冊 Passkey</span>
+            <span class="lang-en">3. Upload as GitHub Signing Key &amp; optionally register Passkey</span>
+          </div>
+          <div class="copyable">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="code-gh" aria-label="Copy GitHub and Passkey commands">
+                <svg class="icon-copy" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 16h-7.5A1.75 1.75 0 0 1 5 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>
+                <svg class="icon-check" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre tabindex="0"><code id="code-gh">se-ssh-key export-public | gh ssh-key add --type signing -t "Mac Secure Enclave" -
+
+# Optional: register WebAuthn / FIDO2 Passkey
+se-ssh-key passkey register --label "My Passkey"
+se-ssh-key config --prefer-auth passkey</code></pre>
+          </div>
+        </div>
+
+        <div class="step-block">
+          <div class="step-heading">
+            <span class="lang-zh">4. 簽章、驗證與即時控制</span>
+            <span class="lang-en">4. Sign, verify &amp; manage session</span>
+          </div>
+          <div class="copyable">
+            <span class="copy">
+              <button type="button" class="copy-button" command="--copy" commandfor="code-daily" aria-label="Copy daily usage commands">
+                <svg class="icon-copy" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 16h-7.5A1.75 1.75 0 0 1 5 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>
+                <svg class="icon-check" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>
+              </button>
+              <span class="tip" role="status"></span>
+            </span>
+            <pre tabindex="0"><code id="code-daily">git commit -m "Signed by Apple Secure Enclave"
+git verify-commit HEAD
+se-ssh-key status
+se-ssh-key lock</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- Docker-Wrapper, Devcontainer & Covpages -->
+      <section id="containers" class="doc-section">
+        <h2>
+          <span class="lang-zh">Dev Container、Docker-Wrapper 與 Covpages</span>
+          <span class="lang-en">Dev Container, Docker-Wrapper &amp; Covpages</span>
+        </h2>
+        <p>
+          <span class="lang-zh">在 Linux 容器或 VS Code Dev Container 內也能安全使用 macOS 的 Apple Secure Enclave 簽章，且私鑰 <code>key.se</code> 永不進入容器、<code>SSH_AUTH_SOCK</code> 永不轉發。</span>
+          <span class="lang-en">Sign Git commits from inside Linux Docker containers and VS Code Dev Containers via your macOS host's Apple Secure Enclave, without mounting <code>key.se</code> or forwarding <code>SSH_AUTH_SOCK</code>.</span>
+        </p>
+
+        <div class="primer-box">
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8.878.392a1.75 1.75 0 0 0-1.756 0l-5.25 3.045A1.75 1.75 0 0 0 1 4.951v6.098c0 .624.332 1.2.872 1.514l5.25 3.045a1.75 1.75 0 0 0 1.756 0l5.25-3.045c.54-.313.872-.89.872-1.514V4.951c0-.624-.332-1.2-.872-1.514L8.878.392ZM7.875 1.69a.25.25 0 0 1 .25 0l4.63 2.685L8 7.133 3.245 4.375l4.63-2.685ZM2.5 5.677v5.372c0 .09.047.171.125.216l4.625 2.683V8.432L2.5 5.677Zm6.25 8.271 4.625-2.683a.25.25 0 0 0 .125-.216V5.677L8.75 8.432v5.516Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">Docker-Wrapper CLI（<code>bin/se-ssh-key-docker.sh</code>）</span>
+                    <span class="lang-en">Docker-Wrapper CLI (<code>bin/se-ssh-key-docker.sh</code>)</span>
+                  </h3>
+                  <span class="label label-accent">Docker / Podman</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">自動在 macOS 宿主啟動僅綁定 <code>127.0.0.1:19824</code> 的驗證 TCP bridge（搭配 32-byte <code>bridge.token</code>），並於容器內設定 <code>/usr/local/bin/se-ssh-key-remote</code> 作為 <code>gpg.ssh.program</code>。</span>
+                  <span class="lang-en">Automatically starts a <code>127.0.0.1:19824</code> bearer-authenticated TCP bridge on macOS and wires <code>/usr/local/bin/se-ssh-key-remote</code> inside the container as <code>gpg.ssh.program</code>.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <code>./bin/se-ssh-key-docker.sh build &amp;&amp; ./bin/se-ssh-key-docker.sh shell</code>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M0 2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM7.25 8a.749.749 0 0 1-.22.53l-2.25 2.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L5.44 8 3.72 6.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.25 2.25c.141.14.22.331.22.53Zm1.5 1.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">VS Code Dev Container（<code>.devcontainer/</code>）</span>
+                    <span class="lang-en">VS Code Dev Container (<code>.devcontainer/</code>)</span>
+                  </h3>
+                  <span class="label">containers.dev</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">預載 <code>git</code>、<code>openssh-client</code>、<code>gh</code>、Node 22 與 <code>se-ssh-key-remote</code>，僅唯讀掛載 <code>config.json</code>、<code>id_ecdsa.pub</code>、<code>allowed_signers</code> 與 <code>bridge.token</code>，啟動後自動配置 Git SSH 簽章。</span>
+                  <span class="lang-en">Preinstalled with <code>git</code>, <code>openssh-client</code>, <code>gh</code>, Node 22, and <code>se-ssh-key-remote</code>. Mounts only read-only public metadata and <code>bridge.token</code> while <code>post-create.sh</code> configures Git automatically.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <span class="lang-zh">宿主先執行 <code>se-ssh-key agent --tcp-port 19824</code>，再於 VS Code 選擇 <strong>Reopen in Container</strong>。</span>
+                  <span class="lang-en">Run <code>se-ssh-key agent --tcp-port 19824</code> on macOS, then open in VS Code via <strong>Reopen in Container</strong>.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="primer-box-row">
+            <div class="scenario-item">
+              <svg class="scenario-icon" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.5 1.75V13.5h13.75a.75.75 0 0 1 0 1.5H.75a.75.75 0 0 1-.75-.75V1.75a.75.75 0 0 1 1.5 0Zm14.28 2.53-5.25 5.25a.75.75 0 0 1-1.06 0L7 7.06 4.28 9.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.25-3.25a.75.75 0 0 1 1.06 0L10 7.94l4.72-4.72a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042Z"/></svg>
+              <div>
+                <div class="scenario-title-row">
+                  <h3>
+                    <span class="lang-zh">Covpages 單元測試覆蓋率儀表板</span>
+                    <span class="lang-en">Covpages Test Coverage Dashboard</span>
+                  </h3>
+                  <span class="label label-verified">LLVM LCOV</span>
+                </div>
+                <p class="scenario-body">
+                  <span class="lang-zh">透過 <code>swift test --enable-code-coverage</code> 匯出標準 LLVM LCOV 報告並交由 <code>covpages</code> 生成靜態 GitHub Primer 覆蓋率網站與 SVG badge，隨 <code>/docs/covpages/</code> 一併部署於 GitHub Pages。</span>
+                  <span class="lang-en">Exports LLVM LCOV coverage from <code>swift test --enable-code-coverage</code> and renders a static GitHub Primer coverage dashboard and SVG badge published at <code>/docs/covpages/</code>.</span>
+                </p>
+                <div class="scenario-cmd">
+                  <code>./scripts/generate-covpages.sh</code> · <a href="covpages/"><span class="lang-zh">開啟覆蓋率報告</span><span class="lang-en">Open coverage report</span></a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CLI Reference -->
+      <section id="cli" class="doc-section">
+        <h2>
+          <span class="lang-zh">CLI 指令參考</span>
+          <span class="lang-en">CLI Reference</span>
+        </h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th><span class="lang-zh">指令</span><span class="lang-en">Command</span></th>
+                <th><span class="lang-zh">用途</span><span class="lang-en">Purpose</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>se-ssh-key init [options]</code></td>
+                <td><span class="lang-zh">產生 Secure Enclave P-256 SSH 簽章金鑰與 <code>allowed_signers</code>（<code>--email</code>、<code>--auth-mode</code>、<code>--ttl</code>、<code>--setup-git</code>）</span><span class="lang-en">Generate Secure Enclave P-256 SSH signing key &amp; <code>allowed_signers</code> (<code>--email</code>, <code>--auth-mode</code>, <code>--ttl</code>, <code>--setup-git</code>)</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key status</code></td>
+                <td><span class="lang-zh">檢視 agent 狀態、解鎖剩餘秒數、驗證模式、Passkey 與 SHA-256 指紋</span><span class="lang-en">Show agent status, remaining unlock seconds, auth mode, Passkey, and SHA-256 fingerprint</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key unlock [--touchid|--passkey]</code></td>
+                <td><span class="lang-zh">手動激活簽章視窗（最長 300 秒）</span><span class="lang-en">Manually activate the signing session (max 300s)</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key lock</code></td>
+                <td><span class="lang-zh">立即上鎖並失效目前 <code>LAContext</code></span><span class="lang-en">Immediately lock and invalidate the active <code>LAContext</code></span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key export-public</code></td>
+                <td><span class="lang-zh">輸出 OpenSSH 公鑰供上傳為 GitHub / GitLab Signing Key</span><span class="lang-en">Print OpenSSH public key line for GitHub / GitLab Signing Keys</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key export-allowed-signers</code></td>
+                <td><span class="lang-zh">輸出 <code>allowed_signers</code> 設定行供本機與團隊驗章</span><span class="lang-en">Print <code>allowed_signers</code> entry for local and team verification</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key sign / verify</code></td>
+                <td><span class="lang-zh">獨立對檔案或 stdin 進行 <code>SSHSIG</code> 簽章與原生 CryptoKit 驗章</span><span class="lang-en">Sign or natively verify files / stdin with standard <code>SSHSIG</code> format</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key passkey register|auth|remove</code></td>
+                <td><span class="lang-zh">註冊、測試或移除 WebAuthn / FIDO2 Passkey</span><span class="lang-en">Register, verify, or remove a WebAuthn / FIDO2 Passkey</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key config [--ttl 1..300] [--prefer-auth]</code></td>
+                <td><span class="lang-zh">更新 TTL 上限（≤ 300s）與預設超時激活方式</span><span class="lang-en">Update TTL cap (≤ 300s) and default timeout activation method</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key setup-git [--global|--local]</code></td>
+                <td><span class="lang-zh">寫入 <code>gpg.format=ssh</code>、<code>gpg.ssh.program</code>、<code>user.signingkey</code>、<code>gpg.ssh.allowedSignersFile</code></span><span class="lang-en">Configure <code>gpg.format=ssh</code>, <code>gpg.ssh.program</code>, <code>user.signingkey</code>, <code>gpg.ssh.allowedSignersFile</code></span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="primer-footer">
+    <div>
+      <strong>secure-enclave-ssh-key</strong> · Signing-Only OpenSSH (ECDSA NIST P-256) on Apple Secure Enclave
+    </div>
+    <div class="primer-footer-links">
+      <a href="https://github.com/yongjhih/secure-enclave-ssh-key" target="_blank" rel="noopener">GitHub</a>
+      <a href="covpages/">Coverage (covpages)</a>
+      <a href="https://github.com/yongjhih/secure-enclave-ssh-key/blob/main/docs/DOCKER.md" target="_blank" rel="noopener">Docker / Devcontainer</a>
+      <a href="https://github.com/yongjhih/secure-enclave-ssh-key/blob/main/README.md" target="_blank" rel="noopener">README (EN)</a>
+      <a href="https://github.com/yongjhih/secure-enclave-ssh-key/blob/main/README.zh-TW.md" target="_blank" rel="noopener">README (繁體中文)</a>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

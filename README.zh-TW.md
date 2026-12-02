@@ -1,6 +1,10 @@
 # secure-enclave-ssh-key (`se-ssh-key`)
 
-[English](README.md) | [繁體中文](README.zh-TW.md)
+[English](README.md) | [繁體中文](README.zh-TW.md) | [線上文件 (GitHub Pages)](https://yongjhih.github.io/secure-enclave-ssh-key/) | [覆蓋率報告 (covpages)](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/)
+
+[![Coverage](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/badge.svg)](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/)
+[![Devcontainer](https://img.shields.io/badge/devcontainer-ready-blue.svg)](.devcontainer/README.md)
+[![Docker](https://img.shields.io/badge/docker--wrapper-ready-informational.svg)](docs/DOCKER.md)
 
 **以 macOS Apple Secure Enclave（ECDSA NIST P-256）打造的「純簽章（Signing-Only）」OpenSSH 金鑰與 Git 簽章工具 —— 具備硬體上限 5 分鐘自動簽章視窗、Touch ID / WebAuthn Passkey 驗證，且完全不暴露 `SSH_AUTH_SOCK`。**
 
@@ -106,6 +110,14 @@ se-ssh-key verify -n release -s artifact.tar.gz.sig artifact.tar.gz
 | `se-ssh-key config [--ttl 1..300] [--prefer-auth touchid\|passkey]` | 調整自動簽章視窗秒數與預設啟用方式 |
 | `se-ssh-key setup-git [--global\|--local] [--no-allowed-signers]` | 自動設定 `gpg.format=ssh`、`gpg.ssh.program`、`user.signingkey`、`gpg.ssh.allowedSignersFile` |
 | `se-ssh-key agent [--foreground] [--tcp-port <PORT>] [--stop]` | 管理本機簽章 Agent 與 Docker / Dev Container TCP Bridge（預設 port `19824`，搭配 `bin/se-ssh-key-remote`） |
+
+---
+
+## Dev Container、Docker-Wrapper 與 Covpages
+
+- **Dev Container (`.devcontainer/`)**：在 Linux VS Code Dev Container 內開發並透過 `host.docker.internal:19824` 呼叫 **macOS 宿主 Apple Secure Enclave** 簽章（`key.se` 永不掛載、不轉發 `SSH_AUTH_SOCK`）。詳見 [.devcontainer/README.md](.devcontainer/README.md)。
+- **Docker-Wrapper CLI (`bin/se-ssh-key-docker.sh`)**：提供 Docker/Podman 一鍵封裝（`build`、`shell`、`run`、`status`、`unlock`、`lock`、`covpages`），自動啟動本機驗證 Bridge 並設定 `/usr/local/bin/se-ssh-key-remote`。詳見 [docs/DOCKER.md](docs/DOCKER.md)。
+- **Covpages 覆蓋率儀表板 (`docs/covpages/`)**：執行 `./scripts/generate-covpages.sh` 收集 Swift LLVM LCOV 覆蓋率並生成 GitHub Primer 靜態覆蓋率報告 [`docs/covpages/`](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/)。
 
 ---
 

@@ -1,0 +1,41 @@
+{
+  "name": "secure-enclave-ssh-key Dev Container",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/git:1": {},
+    "ghcr.io/devcontainers/features/github-cli:1": {},
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+  },
+  "runArgs": [
+    "--add-host=host.docker.internal:host-gateway"
+  ],
+  "containerEnv": {
+    "SE_SSH_KEY_AGENT_HOST": "host.docker.internal",
+    "SE_SSH_KEY_AGENT_PORT": "19824",
+    "SE_SSH_KEY_HOME": "/home/vscode/.se-ssh-key"
+  },
+  "mounts": [
+    "source=${localEnv:HOME}/.se-ssh-key/config.json,target=/home/vscode/.se-ssh-key/config.json,type=bind,readonly",
+    "source=${localEnv:HOME}/.se-ssh-key/id_ecdsa.pub,target=/home/vscode/.se-ssh-key/id_ecdsa.pub,type=bind,readonly",
+    "source=${localEnv:HOME}/.se-ssh-key/allowed_signers,target=/home/vscode/.se-ssh-key/allowed_signers,type=bind,readonly",
+    "source=${localEnv:HOME}/.se-ssh-key/bridge.token,target=/home/vscode/.se-ssh-key/bridge.token,type=bind,readonly"
+  ],
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "sswg.swift-lang",
+        "ryanluker.vscode-coverage-gutters",
+        "eamodio.gitlens"
+      ],
+      "settings": {
+        "terminal.integrated.defaultProfile.linux": "bash",
+        "editor.formatOnSave": true
+      }
+    }
+  },
+  "remoteUser": "vscode"
+}

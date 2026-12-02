@@ -1,0 +1,51 @@
+name: Coverage (covpages)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-coverage:
+    runs-on: macos-15
+    steps:
+      - name: Checkout secure-enclave-ssh-key
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Checkout covpages CLI
+        uses: actions/checkout@v4
+        with:
+          repository: yongjhih/covpages
+          path: .covpages-cli
+          fetch-depth: 1
+
+      - name: Setup Node.js (for covpages)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build covpages CLI
+        working-directory: .covpages-cli
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Run Swift tests with LLVM coverage & generate covpages
+        env:
+          COVPAGES_SCRIPT: ${{ github.workspace }}/.covpages-cli/bin/covpages.js
+        run: ./scripts/generate-covpages.sh
+
+      - name: Clean temporary covpages checkout
+        if: always()
+        run: rm -rf .covpages-cli
+
+      - name: Upload coverage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: covpages-report
+          path: docs/covpages

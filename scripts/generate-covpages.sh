@@ -49,6 +49,8 @@ echo "[3/3] Generating covpages static report at docs/covpages/..."
 LOCAL_COVPAGES="/Users/yongjhih/works/covpages/bin/covpages.js"
 if [ -n "${COVPAGES_BIN:-}" ]; then
   COVPAGES_CMD=("$COVPAGES_BIN")
+elif [ -n "${COVPAGES_SCRIPT:-}" ] && [ -f "$COVPAGES_SCRIPT" ]; then
+  COVPAGES_CMD=(node "$COVPAGES_SCRIPT")
 elif [ -f "$LOCAL_COVPAGES" ]; then
   COVPAGES_CMD=(node "$LOCAL_COVPAGES")
 else

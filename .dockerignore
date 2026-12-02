@@ -1,0 +1,7 @@
+.git
+.build
+.swiftpm
+.DS_Store
+coverage
+docs/covpages
+node_modules

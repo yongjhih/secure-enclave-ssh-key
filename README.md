@@ -1,6 +1,10 @@
 # secure-enclave-ssh-key (`se-ssh-key`)
 
-[English](README.md) | [繁體中文](README.zh-TW.md)
+[English](README.md) | [繁體中文](README.zh-TW.md) | [Documentation (GitHub Pages)](https://yongjhih.github.io/secure-enclave-ssh-key/) | [Coverage Report (covpages)](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/)
+
+[![Coverage](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/badge.svg)](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/)
+[![Devcontainer](https://img.shields.io/badge/devcontainer-ready-blue.svg)](.devcontainer/README.md)
+[![Docker](https://img.shields.io/badge/docker--wrapper-ready-informational.svg)](docs/DOCKER.md)
 
 **Hardware-backed, signing-only OpenSSH (ECDSA NIST P-256) key management & Git signing for macOS Secure Enclave — with a strict hardware-capped 5-minute auto-sign window, Touch ID / WebAuthn Passkey activation, and zero `SSH_AUTH_SOCK` exposure.**
 
@@ -145,6 +149,14 @@ se-ssh-key verify -n release -s artifact.tar.gz.sig artifact.tar.gz
 | `se-ssh-key config [--ttl 1..300] [--prefer-auth touchid\|passkey]` | Update runtime TTL cap and default re-activation method |
 | `se-ssh-key setup-git [--global\|--local] [--no-allowed-signers]` | Configure `gpg.format=ssh`, `gpg.ssh.program`, `user.signingkey`, `gpg.ssh.allowedSignersFile` |
 | `se-ssh-key agent [--foreground] [--tcp-port <PORT>] [--stop]` | Manage local signing agent & authenticated localhost TCP bridge (default port `19824`) for Docker / Dev Containers (`bin/se-ssh-key-remote`) |
+
+---
+
+## Dev Container, Docker-Wrapper & Covpages
+
+- **Dev Container (`.devcontainer/`)**: Develop inside a Linux VS Code Dev Container while signing Git commits using your **macOS host's Apple Secure Enclave** over `host.docker.internal:19824` (`key.se` is never mounted and `SSH_AUTH_SOCK` is never forwarded). See [.devcontainer/README.md](.devcontainer/README.md).
+- **Docker-Wrapper CLI (`bin/se-ssh-key-docker.sh`)**: Zero-setup wrapper for Docker/Podman (`build`, `shell`, `run`, `status`, `unlock`, `lock`, `covpages`) that auto-starts the authenticated host bridge and configures `/usr/local/bin/se-ssh-key-remote`. See [docs/DOCKER.md](docs/DOCKER.md).
+- **Covpages Coverage Dashboard (`docs/covpages/`)**: Run `./scripts/generate-covpages.sh` to collect Swift LLVM LCOV coverage and build the GitHub Primer coverage dashboard at [`docs/covpages/`](https://yongjhih.github.io/secure-enclave-ssh-key/covpages/).
 
 ---
 
