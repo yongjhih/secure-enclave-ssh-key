@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""
+se-ssh-key-remote: Zero-dependency portable OpenSSH (ECDSA P-256 SSHSIG) Git signing client
+for Linux Docker containers and Dev Containers.
+
+Connects to the macOS host `se-ssh-key agent --tcp-port <PORT>` over an authenticated
+localhost TCP bridge (e.g. host.docker.internal:<PORT>). Private keys never enter
+the container; signing occurs strictly inside the macOS host's Apple Secure Enclave,
+and no SSH_AUTH_SOCK authentication agent is ever exposed.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import shutil
+import socket
+import struct
+import sys
+from typing import List, Optional, Tuple
+
+
+DEFAULT_BRIDGE_PORT = 19824
+KEY_TYPE = "ecdsa-sha2-nistp256"
+CURVE_NAME = "nistp256"
+SSHSIG_MAGIC = b"SSHSIG"
+SSHSIG_VERSION = 1
+
+
+def env_home() -> str:
+    return os.path.expanduser(os.environ.get("SE_SSH_KEY_HOME", "~/.se-ssh-key"))
+
+
+def read_token() -> str:
+    tok = os.environ.get("SE_SSH_KEY_BRIDGE_TOKEN", "").strip()
+    if tok:
+        return tok
+    token_path = os.path.join(env_home(), "bridge.token")
+    if os.path.exists(token_path):
+        with open(token_path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    raise RuntimeError(
+        "Missing bridge token. Set SE_SSH_KEY_BRIDGE_TOKEN or mount bridge.token into SE_SSH_KEY_HOME."
+    )
+
+
+def resolve_endpoint() -> Tuple[str, int]:
+    host = os.environ.get("SE_SSH_KEY_AGENT_HOST", "host.docker.internal")
+    port_str = os.environ.get("SE_SSH_KEY_AGENT_PORT", "").strip()
+    if not port_str:
+        port_path = os.path.join(env_home(), "bridge.port")
+        if os.path.exists(port_path):
+            with open(port_path, "r", encoding="utf-8") as f:
+                port_str = f.read().strip()
+    port = int(port_str) if port_str else DEFAULT_BRIDGE_PORT
+    return host, port
+
+
+def send_request(payload: dict) -> dict:
+    host, port = resolve_endpoint()
+    payload["authToken"] = read_token()
+    raw = (json.dumps(payload) + "\n").encode("utf-8")
+    with socket.create_connection((host, port), timeout=150) as sock:
+        sock.sendall(raw)
+        chunks = []
+        while True:
+            data = sock.recv(4096)
+            if not data:
+                break
+            nl = data.find(b"\n")
+            if nl != -1:
+                chunks.append(data[:nl])
+                break
+            chunks.append(data)
+    if not chunks:
+        raise RuntimeError("Empty response from se-ssh-key host agent")
+    return json.loads(b"".join(chunks).decode("utf-8"))
+
+
+# --- RFC 5656 & PROTOCOL.sshsig wire helpers ---
+
+def ssh_string(data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + data
+
+
+def ssh_mpint(big_endian_unsigned: bytes) -> bytes:
+    trimmed = big_endian_unsigned.lstrip(b"\x00")
+    if not trimmed:
+        return struct.pack(">I", 0)
+    if trimmed[0] & 0x80:
+        trimmed = b"\x00" + trimmed
+    return ssh_string(trimmed)
+
+
+def load_config() -> dict:
+    cfg_path = os.path.join(env_home(), "config.json")
+    with open(cfg_path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def build_pubkey_blob(config: dict) -> bytes:
+    x963 = base64.b64decode(config["publicKeyX963Base64"])
+    if len(x963) != 65 or x963[0] != 0x04:
+        raise RuntimeError("Invalid stored P-256 public key in config.json")
+    return (
+        ssh_string(KEY_TYPE.encode("ascii"))
+        + ssh_string(CURVE_NAME.encode("ascii"))
+        + ssh_string(x963)
+    )
+
+
+def prepare_sshsig(message: bytes, namespace: str, hash_alg: str) -> bytes:
+    if hash_alg == "sha512":
+        digest = hashlib.sha512(message).digest()
+    elif hash_alg == "sha256":
+        digest = hashlib.sha256(message).digest()
+    else:
+        raise RuntimeError(f"Unsupported hash algorithm: {hash_alg}")
+    return (
+        SSHSIG_MAGIC
+        + ssh_string(namespace.encode("utf-8"))
+        + ssh_string(b"")
+        + ssh_string(hash_alg.encode("ascii"))
+        + ssh_string(digest)
+    )
+
+
+def armor_sshsig(pubkey_blob: bytes, namespace: str, hash_alg: str, raw_sig: bytes) -> str:
+    if len(raw_sig) != 64:
+        raise RuntimeError(f"Expected 64-byte raw ECDSA P-256 signature, got {len(raw_sig)}")
+    r, s = raw_sig[:32], raw_sig[32:]
+    inner = ssh_mpint(r) + ssh_mpint(s)
+    sig_blob = ssh_string(KEY_TYPE.encode("ascii")) + ssh_string(inner)
+
+    sshsig_blob = (
+        SSHSIG_MAGIC
+        + struct.pack(">I", SSHSIG_VERSION)
+        + ssh_string(pubkey_blob)
+        + ssh_string(namespace.encode("utf-8"))
+        + ssh_string(b"")
+        + ssh_string(hash_alg.encode("ascii"))
+        + ssh_string(sig_blob)
+    )
+    b64 = base64.b64encode(sshsig_blob).decode("ascii")
+    lines = ["-----BEGIN SSH SIGNATURE-----"]
+    for i in range(0, len(b64), 70):
+        lines.append(b64[i : i + 70])
+    lines.append("-----END SSH SIGNATURE-----")
+    return "\n".join(lines) + "\n"
+
+
+def parse_pubkey_line(line: str) -> Optional[Tuple[str, bytes]]:
+    s = line.strip()
+    if s.startswith("key::"):
+        s = s[5:].strip()
+    parts = s.split()
+    if len(parts) < 2:
+        return None
+    try:
+        return parts[0], base64.b64decode(parts[1])
+    except Exception:
+        return None
+
+
+def key_matches(key_file: Optional[str], config: dict, pubkey_blob: bytes) -> bool:
+    if not key_file:
+        return True
+    if key_file == config.get("fingerprint") or key_file.upper() == config.get("keyID", "").upper():
+        return True
+    parsed = parse_pubkey_line(key_file)
+    if parsed and parsed[0] == KEY_TYPE and parsed[1] == pubkey_blob:
+        return True
+    expanded = os.path.expanduser(key_file)
+    if os.path.exists(expanded):
+        try:
+            with open(expanded, "r", encoding="utf-8") as f:
+                for line in f:
+                    p = parse_pubkey_line(line)
+                    if p and p[0] == KEY_TYPE and p[1] == pubkey_blob:
+                        return True
+        except OSError:
+            pass
+    return False
+
+
+def exec_real_ssh_keygen(args: List[str]) -> None:
+    real = os.environ.get("SE_SSH_KEY_REAL_SSH_KEYGEN") or shutil.which("ssh-keygen") or "/usr/bin/ssh-keygen"
+    os.execv(real, [real] + args)
+
+
+def parse_ssh_keygen_args(args: List[str]) -> dict:
+    op = None
+    namespace = None
+    key_file = None
+    hash_alg = "sha512"
+    quiet = False
+    files: List[str] = []
+    i = 0
+    end_opts = False
+    while i < len(args):
+        a = args[i]
+        if end_opts:
+            files.append(a)
+            i += 1
+            continue
+        if a == "--":
+            end_opts = True
+            i += 1
+            continue
+        if a == "-Y" and i + 1 < len(args):
+            i += 1
+            op = args[i]
+        elif a == "-n" and i + 1 < len(args):
+            i += 1
+            namespace = args[i]
+        elif a == "-f" and i + 1 < len(args):
+            i += 1
+            key_file = args[i]
+        elif a == "-O" and i + 1 < len(args):
+            i += 1
+            opt = args[i]
+            if opt.lower().startswith("hashalg="):
+                hash_alg = opt.split("=", 1)[1].lower()
+        elif a in ("-s", "-I", "-r") and i + 1 < len(args):
+            i += 1
+        elif a == "-q":
+            quiet = True
+        elif a == "-U":
+            pass
+        elif not a.startswith("-"):
+            files.append(a)
+        i += 1
+    return {
+        "op": op,
+        "namespace": namespace,
+        "key_file": key_file,
+        "hash_alg": hash_alg,
+        "quiet": quiet,
+        "files": files,
+    }
+
+
+def sign_message(config: dict, pubkey_blob: bytes, message: bytes, namespace: str, hash_alg: str) -> str:
+    signed_data = prepare_sshsig(message, namespace, hash_alg)
+    resp = send_request({
+        "action": "sign",
+        "payloadBase64": base64.b64encode(signed_data).decode("ascii"),
+        "authMethod": "auto",
+        "reason": f"Sign {namespace} payload from remote container ({config.get('keyID', '')})",
+    })
+    if not resp.get("ok") or not resp.get("signatureBase64"):
+        raise RuntimeError(resp.get("error") or "Host agent failed to sign")
+    raw_sig = base64.b64decode(resp["signatureBase64"])
+    return armor_sshsig(pubkey_blob, namespace, hash_alg, raw_sig)
+
+
+def main(argv: List[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print("se-ssh-key-remote: Remote Docker/DevContainer SSHSIG signing client for se-ssh-key")
+        print("  se-ssh-key-remote status | unlock [--touchid|--passkey] | lock")
+        print("  (Also acts as Git's `gpg.ssh.program` for `-Y sign`.)")
+        return 0
+
+    cmd = argv[0]
+    if cmd == "status":
+        resp = send_request({"action": "status"})
+        if not resp.get("ok"):
+            print(f"se-ssh-key-remote error: {resp.get('error')}", file=sys.stderr)
+            return 1
+        st = resp["status"]
+        state = f"UNLOCKED ({st['remainingSeconds']}s remaining, via {st.get('unlockedBy')})" if st["unlocked"] else "LOCKED"
+        print(f"Host Agent:  running (pid {st['pid']}, signing-only)")
+        print(f"Session:     {state}")
+        print(f"Fingerprint: {st['fingerprint']}")
+        return 0
+
+    if cmd == "unlock":
+        method = "auto"
+        if "--touchid" in argv[1:]:
+            method = "touchid"
+        elif "--passkey" in argv[1:]:
+            method = "passkey"
+        resp = send_request({"action": "unlock", "authMethod": method})
+        if not resp.get("ok"):
+            print(f"se-ssh-key-remote error: {resp.get('error')}", file=sys.stderr)
+            return 1
+        st = resp["status"]
+        print(f"Unlocked host se-ssh-key via {st.get('unlockedBy')} ({st['remainingSeconds']}s remaining).")
+        return 0
+
+    if cmd == "lock":
+        resp = send_request({"action": "lock"})
+        if not resp.get("ok"):
+            print(f"se-ssh-key-remote error: {resp.get('error')}", file=sys.stderr)
+            return 1
+        print("Locked host se-ssh-key signing session.")
+        return 0
+
+    # Git gpg.ssh.program compatibility mode
+    parsed = parse_ssh_keygen_args(argv)
+    if parsed["op"] != "sign":
+        exec_real_ssh_keygen(argv)
+
+    try:
+        config = load_config()
+        pubkey_blob = build_pubkey_blob(config)
+    except Exception:
+        exec_real_ssh_keygen(argv)
+        return 1
+
+    if not key_matches(parsed["key_file"], config, pubkey_blob):
+        exec_real_ssh_keygen(argv)
+
+    namespace = parsed["namespace"]
+    if not namespace:
+        print("se-ssh-key-remote error: missing -n <namespace>", file=sys.stderr)
+        return 1
+
+    files = parsed["files"]
+    if not files or (len(files) == 1 and files[0] == "-"):
+        msg = sys.stdin.buffer.read()
+        armored = sign_message(config, pubkey_blob, msg, namespace, parsed["hash_alg"])
+        sys.stdout.write(armored)
+    else:
+        for fp in files:
+            with open(fp, "rb") as f:
+                msg = f.read()
+            armored = sign_message(config, pubkey_blob, msg, namespace, parsed["hash_alg"])
+            sig_path = fp + ".sig"
+            with open(sig_path, "w", encoding="utf-8") as f:
+                f.write(armored)
+            if not parsed["quiet"]:
+                print(f"Signing file {fp}", file=sys.stderr)
+                print(f"Write signature to {sig_path}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as exc:
+        print(f"se-ssh-key-remote error: {exc}", file=sys.stderr)
+        sys.exit(1)
