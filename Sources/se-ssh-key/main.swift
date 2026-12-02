@@ -2,11 +2,12 @@ import Foundation
 import SESSHCore
 import Darwin
 
-let appVersion = "0.1.0"
+let appVersion = "0.2.0"
 
 let knownSubcommands: Set<String> = [
-    "init", "status", "unlock", "lock",
+    "init", "list", "status", "unlock", "lock",
     "export-public", "export-allowed-signers",
+    "add-email", "remove",
     "sign", "verify",
     "passkey", "config", "setup-git", "agent",
     "help", "version"
@@ -18,41 +19,51 @@ func printUsage() {
 
     USAGE:
       se-ssh-key init [options]              Generate a Secure Enclave P-256 SSH signing key
+                                             (Re-run with a new --email to add a bot/work key!)
         --email <EMAIL>                      Principal email (defaults to `git config user.email`)
+        --name <SLUG>                        Optional short key name/alias (e.g. `bot`, `work`)
         --comment <COMMENT>                  Public key comment (defaults to email)
         --auth-mode <touchid|hybrid>         Hardware ACL mode (default: touchid)
                                                touchid: Secure Enclave enforces hardware .userPresence
                                                hybrid:  Non-exportable SE key, unlock via Touch ID OR Passkey
         --ttl <1..300>                       Auto-sign window in seconds (default & max: 300 = 5m)
-        --setup-git                          Configure global git SSH signing settings automatically
-        --force                              Overwrite existing key in $SE_SSH_KEY_HOME
+        --setup-git                          Configure git SSH signing settings automatically
+        --global | --local                   Scope for --setup-git (primary: global, additional: local)
+        --force                              Overwrite existing key matching --email / --name
 
-      se-ssh-key status                      Show key fingerprint, hardware mode, and remaining unlock time
+      se-ssh-key list                        List all managed Secure Enclave SSH signing keys
+      se-ssh-key status                      Show agent state, hardware mode, keys, and remaining unlock time
       se-ssh-key unlock [--touchid|--passkey] Activate signing session (valid up to 5 minutes)
       se-ssh-key lock                        Immediately lock & invalidate active session
-      se-ssh-key export-public               Print OpenSSH public key line (for GitHub Signing Keys)
-      se-ssh-key export-allowed-signers      Print OpenSSH allowed_signers entry (for git verify-commit)
 
-      se-ssh-key sign [-n <ns>] [--hash <sha512|sha256>] [<file>]
+      se-ssh-key export-public [--email <EMAIL> | --key <ID|NAME>]
+                                             Print OpenSSH public key line (for GitHub Signing Keys)
+      se-ssh-key export-allowed-signers      Print combined allowed_signers for all managed keys
+      se-ssh-key add-email <EMAIL> [--key <ID|NAME|EMAIL>]
+                                             Add an alias email to an existing key (same GitHub account)
+      se-ssh-key remove (--email <EMAIL> | --key <ID|NAME>)
+                                             Remove an additional managed key
+
+      se-ssh-key sign [--email <EMAIL> | --key <ID|NAME>] [-n <ns>] [--hash <sha512|sha256>] [<file>]
                                              Sign a file (writes <file>.sig) or stdin (prints SSHSIG)
-      se-ssh-key verify -s <sigfile> [-n <ns>] [<file>]
-                                             Verify an SSHSIG signature natively against stored public key
+      se-ssh-key verify -s <sigfile> [-n <ns>] [--email <EMAIL> | --key <ID|NAME>] [<file>]
+                                             Verify an SSHSIG signature natively against managed keys
 
       se-ssh-key passkey register [--label <NAME>]  Register a WebAuthn/FIDO2 Passkey via localhost
       se-ssh-key passkey auth                       Test Passkey verification
       se-ssh-key passkey remove                     Remove registered Passkey
 
       se-ssh-key config [--ttl <1..300>] [--prefer-auth <touchid|passkey>]
-      se-ssh-key setup-git [--global|--local] [--no-allowed-signers]
+      se-ssh-key setup-git [--global|--local] [--email <EMAIL> | --key <ID|NAME>] [--set-user-email] [--no-allowed-signers]
                                              Configure git gpg.format=ssh, gpg.ssh.program, signingkey
       se-ssh-key agent [--foreground] [--tcp-port <PORT>] [--stop]
                                              Manage local signing agent & Docker TCP bridge
 
     SECURITY ISOLATION:
       se-ssh-key intentionally does NOT expose an SSH_AUTH_SOCK authentication agent.
-      It acts as Git's `gpg.ssh.program` (`ssh-keygen -Y sign` compatible) and enforces the
-      `SSHSIG` preamble, so the key can sign commits/tags/files while staying 100% isolated
-      from `ssh` / `git clone` authentication.
+      It acts as Git's `gpg.ssh.program` (`ssh-keygen -Y sign` compatible), automatically
+      routes signatures to the matching Secure Enclave key from `-f`, and enforces the
+      `SSHSIG` preamble so keys stay 100% isolated from `ssh` / `git clone` authentication.
     """
     print(text)
 }
@@ -115,10 +126,12 @@ func resolveInstalledExecutablePath() -> String {
 
 func cmdInit(store: ConfigStore, args: [String]) throws {
     var email: String?
+    var nameSlug: String?
     var comment: String?
     var authMode: AuthMode = .touchid
     var ttl = SESSHConfig.defaultTTLSeconds
     var setupGit = false
+    var explicitScope: String? = nil
     var force = false
 
     var i = 0
@@ -127,6 +140,9 @@ func cmdInit(store: ConfigStore, args: [String]) throws {
         case "--email":
             i += 1; guard i < args.count else { throw CLIError.missingValue("--email") }
             email = args[i]
+        case "--name":
+            i += 1; guard i < args.count else { throw CLIError.missingValue("--name") }
+            nameSlug = args[i]
         case "--comment":
             i += 1; guard i < args.count else { throw CLIError.missingValue("--comment") }
             comment = args[i]
@@ -147,16 +163,16 @@ func cmdInit(store: ConfigStore, args: [String]) throws {
             ttl = SESSHConfig.clampTTL(parsed)
         case "--setup-git":
             setupGit = true
+        case "--global":
+            explicitScope = "--global"
+        case "--local":
+            explicitScope = "--local"
         case "--force":
             force = true
         default:
             throw CLIError.invalidArgument("Unknown option for init: \(args[i])")
         }
         i += 1
-    }
-
-    if store.isInitialized && !force {
-        throw ConfigStoreError.alreadyInitialized(store.homeDir)
     }
 
     if email == nil {
@@ -172,58 +188,186 @@ func cmdInit(store: ConfigStore, args: [String]) throws {
         throw SecureEnclaveError.unavailable
     }
 
-    // Stop running agent if overwriting
-    let client = AgentClient(store: store, executablePath: resolveInstalledExecutablePath())
-    if client.isRunning() {
-        _ = try? client.send(AgentRequest(action: .shutdown), autoStart: false)
-    }
-
     let signer = SecureEnclaveSigner()
     let creationTime = UInt32(Date().timeIntervalSince1970)
+
+    // Case A: First-time initialization (primary key)
+    if !store.isInitialized {
+        let (blob, pubX963) = try signer.createKey(authMode: authMode, context: nil)
+        let material = try OpenSSH.PublicKeyMaterial(publicKeyX963: pubX963)
+        let pubLine = material.openSSHPublicKeyLine(comment: finalComment)
+        let realSSHKeygen = store.resolveRealSSHKeygenPath()
+
+        let config = SESSHConfig(
+            keyID: material.shortKeyID(),
+            fingerprint: material.fingerprintSHA256(),
+            principal: finalEmail,
+            comment: finalComment,
+            creationTime: creationTime,
+            publicKeyX963Base64: pubX963.base64EncodedString(),
+            authMode: authMode,
+            preferredAuth: .touchid,
+            ttlSeconds: ttl,
+            passkey: nil,
+            realSSHKeygenPath: FileManager.default.isExecutableFile(atPath: realSSHKeygen) ? realSSHKeygen : nil
+        )
+
+        try store.saveKeyBlob(blob)
+        try store.saveConfig(config)
+        try store.savePublicKey(pubLine)
+        _ = try store.rebuildAllowedSigners(config: config)
+
+        print("Initialized primary Secure Enclave SSH signing key!")
+        print("  Principal:       \(config.principal)")
+        print("  Key ID:          \(config.keyID)")
+        print("  Fingerprint:     \(config.fingerprint)")
+        print("  Auth Mode:       \(config.authMode.rawValue) (TTL cap: \(config.ttlSeconds)s)")
+        print("  Public Key:      \(store.publicKeyURL.path)")
+        print("  Allowed Signers: \(store.allowedSignersURL.path)")
+        print("  Home Dir:        \(store.homeDir.path)")
+
+        if setupGit {
+            try cmdSetupGit(store: store, args: [explicitScope ?? "--global"])
+        }
+
+        print("\nNext step: upload your public key as a GitHub Signing Key (NOT Authentication Key):")
+        print("  se-ssh-key export-public | gh ssh-key add --type signing -t \"Mac Secure Enclave\" -")
+        return
+    }
+
+    // Case B: Already initialized — either rotating an existing key (--force) or adding a new key for another email/bot
+    var config = try store.loadConfig()
+    let desiredSlug = SESSHConfig.makeKeySlug(from: nameSlug ?? finalEmail)
+
+    // Check if target matches primary key
+    let matchesPrimary = (config.principal.lowercased() == finalEmail.lowercased())
+        || (nameSlug?.lowercased() == "default")
+
+    if matchesPrimary {
+        guard force else {
+            throw ConfigStoreError.keyAlreadyExists(finalEmail)
+        }
+        let client = AgentClient(store: store, executablePath: resolveInstalledExecutablePath())
+        if client.isRunning() {
+            _ = try? client.send(AgentRequest(action: .shutdown), autoStart: false)
+        }
+
+        let (blob, pubX963) = try signer.createKey(authMode: authMode, context: nil)
+        let material = try OpenSSH.PublicKeyMaterial(publicKeyX963: pubX963)
+        let pubLine = material.openSSHPublicKeyLine(comment: finalComment)
+
+        config.keyID = material.shortKeyID()
+        config.fingerprint = material.fingerprintSHA256()
+        config.principal = finalEmail
+        config.comment = finalComment
+        config.creationTime = creationTime
+        config.publicKeyX963Base64 = pubX963.base64EncodedString()
+        config.authMode = authMode
+        config.ttlSeconds = SESSHConfig.clampTTL(ttl)
+
+        try store.saveKeyBlob(blob)
+        try store.saveConfig(config)
+        try store.savePublicKey(pubLine)
+        _ = try store.rebuildAllowedSigners(config: config)
+
+        print("Rotated primary Secure Enclave SSH signing key!")
+        print("  Principal:       \(config.principal)")
+        print("  Key ID:          \(config.keyID)")
+        print("  Fingerprint:     \(config.fingerprint)")
+        print("  Public Key:      \(store.publicKeyURL.path)")
+
+        if setupGit {
+            try cmdSetupGit(store: store, args: [explicitScope ?? "--global"])
+        }
+        return
+    }
+
+    // Check if target matches an existing additional key
+    var extras = config.additionalKeys ?? []
+    let existingIdx = extras.firstIndex { entry in
+        entry.principal.lowercased() == finalEmail.lowercased()
+            || entry.id.lowercased() == desiredSlug.lowercased()
+    }
+
+    if existingIdx != nil && !force {
+        throw ConfigStoreError.keyAlreadyExists(finalEmail)
+    }
+
+    // Determine final slug (keep existing slug on --force overwrite, else ensure uniqueness)
+    let slug: String
+    if let idx = existingIdx {
+        slug = extras[idx].id
+    } else {
+        slug = desiredSlug == "default" ? "key-\(creationTime)" : desiredSlug
+    }
+
     let (blob, pubX963) = try signer.createKey(authMode: authMode, context: nil)
     let material = try OpenSSH.PublicKeyMaterial(publicKeyX963: pubX963)
     let pubLine = material.openSSHPublicKeyLine(comment: finalComment)
-    let allowedSigners = material.allowedSignersLine(principal: finalEmail, namespaces: "git")
 
-    let realSSHKeygen = store.resolveRealSSHKeygenPath()
-    let config = SESSHConfig(
+    let entry = ManagedKeyEntry(
+        id: slug,
         keyID: material.shortKeyID(),
         fingerprint: material.fingerprintSHA256(),
         principal: finalEmail,
+        extraPrincipals: existingIdx.flatMap { extras[$0].extraPrincipals },
         comment: finalComment,
         creationTime: creationTime,
         publicKeyX963Base64: pubX963.base64EncodedString(),
-        authMode: authMode,
-        preferredAuth: .touchid,
-        ttlSeconds: ttl,
-        passkey: nil,
-        realSSHKeygenPath: FileManager.default.isExecutableFile(atPath: realSSHKeygen) ? realSSHKeygen : nil
+        authMode: authMode
     )
 
-    try store.saveKeyBlob(blob)
-    try store.saveConfig(config)
-    try store.savePublicKey(pubLine)
-    try store.saveAllowedSigners(allowedSigners)
+    if let idx = existingIdx {
+        extras[idx] = entry
+    } else {
+        extras.append(entry)
+    }
+    config.additionalKeys = extras
 
-    print("Initialized Secure Enclave SSH signing key!")
-    print("  Principal:       \(config.principal)")
-    print("  Key ID:          \(config.keyID)")
-    print("  Fingerprint:     \(config.fingerprint)")
-    print("  Auth Mode:       \(config.authMode.rawValue) (TTL cap: \(config.ttlSeconds)s)")
-    print("  Public Key:      \(store.publicKeyURL.path)")
-    print("  Allowed Signers: \(store.allowedSignersURL.path)")
-    print("  Home Dir:        \(store.homeDir.path)")
+    try store.saveKeyBlob(blob, forSlug: slug)
+    try store.savePublicKey(pubLine, forSlug: slug)
+    try store.saveConfig(config)
+    _ = try store.rebuildAllowedSigners(config: config)
+
+    let pubPath = store.publicKeyURL(forSlug: slug).path
+    print(existingIdx != nil ? "Rotated additional Secure Enclave SSH signing key!" : "Added new Secure Enclave SSH signing key!")
+    print("  Name (slug):     \(entry.id)")
+    print("  Principal:       \(entry.principal)")
+    print("  Key ID:          \(entry.keyID)")
+    print("  Fingerprint:     \(entry.fingerprint)")
+    print("  Auth Mode:       \(entry.authMode.rawValue)")
+    print("  Public Key:      \(pubPath)")
+    print("  Allowed Signers: \(store.allowedSignersURL.path) (updated with all keys)")
 
     if setupGit {
-        try cmdSetupGit(store: store, args: ["--global"])
+        let scope = explicitScope ?? "--local"
+        try cmdSetupGit(store: store, args: [scope, "--email", entry.principal])
     }
 
-    print("\nNext step: upload your public key as a GitHub Signing Key (NOT Authentication Key):")
-    print("  se-ssh-key export-public | gh ssh-key add --type signing -t \"Mac Secure Enclave\" -")
+    print("\nNext steps:")
+    print("  1. Upload this key as a Signing Key on the target GitHub account:")
+    print("       se-ssh-key export-public --email \"\(entry.principal)\"")
+    print("  2. Configure a repository to sign commits with this key:")
+    print("       se-ssh-key setup-git --local --email \"\(entry.principal)\" --set-user-email")
+}
+
+func cmdList(store: ConfigStore) throws {
+    let config = try store.loadConfig()
+    let keys = store.allResolvedKeys(config: config)
+    print("Managed Secure Enclave SSH signing keys (\(keys.count)):")
+    for k in keys {
+        let tag = k.isPrimary ? "primary" : "additional"
+        print("  [\(k.id)] (\(tag), \(k.authMode.rawValue))")
+        print("    Principals:  \(k.allPrincipals.joined(separator: ", "))")
+        print("    Key ID:      \(k.keyID)")
+        print("    Fingerprint: \(k.fingerprint)")
+        print("    Public Key:  \(k.publicKeyURL.path)")
+    }
 }
 
 func cmdStatus(store: ConfigStore) throws {
     let config = try store.loadConfig()
+    let keys = store.allResolvedKeys(config: config)
     let client = AgentClient(store: store, executablePath: resolveInstalledExecutablePath())
 
     if let resp = try? client.send(AgentRequest(action: .status), autoStart: false),
@@ -237,7 +381,7 @@ func cmdStatus(store: ConfigStore) throws {
         print("  Passkey:      \(st.passkeyRegistered ? "registered (\(config.passkey?.label ?? ""))" : "not registered")")
         print("  Key ID:       \(st.keyID)")
         print("  Fingerprint:  \(st.fingerprint)")
-        print("  Principal:    \(config.principal)")
+        print("  Principal:    \(config.primaryAllPrincipals.joined(separator: ", "))")
         print("  Public Key:   \(store.publicKeyURL.path)")
     } else {
         print("se-ssh-key status:")
@@ -249,8 +393,15 @@ func cmdStatus(store: ConfigStore) throws {
         print("  Passkey:      \(config.passkey != nil ? "registered (\(config.passkey?.label ?? ""))" : "not registered")")
         print("  Key ID:       \(config.keyID)")
         print("  Fingerprint:  \(config.fingerprint)")
-        print("  Principal:    \(config.principal)")
+        print("  Principal:    \(config.primaryAllPrincipals.joined(separator: ", "))")
         print("  Public Key:   \(store.publicKeyURL.path)")
+    }
+
+    if keys.count > 1 {
+        print("  Extra Keys:   \(keys.count - 1) additional key(s) — run `se-ssh-key list` for details")
+        for k in keys.dropFirst() {
+            print("    - [\(k.id)] \(k.principal) (\(k.keyID), \(k.authMode.rawValue))")
+        }
     }
 }
 
@@ -285,24 +436,128 @@ func cmdLock(store: ConfigStore) throws {
     print("Locked se-ssh-key signing session. Next commit will require re-activation.")
 }
 
-func cmdExportPublic(store: ConfigStore) throws {
-    let pub = try store.loadPublicKey()
+func cmdExportPublic(store: ConfigStore, args: [String]) throws {
+    let config = try store.loadConfig()
+    var selector: String? = nil
+    var i = 0
+    while i < args.count {
+        switch args[i] {
+        case "--email", "--key":
+            i += 1; guard i < args.count else { throw CLIError.missingValue(args[i - 1]) }
+            selector = args[i]
+        default:
+            throw CLIError.invalidArgument("Unknown option for export-public: \(args[i])")
+        }
+        i += 1
+    }
+    let key = try store.resolveKey(selector: selector, config: config)
+    let pub = try store.loadPublicKey(for: key)
     print(pub, terminator: "")
 }
 
 func cmdExportAllowedSigners(store: ConfigStore) throws {
-    let content = try store.loadAllowedSigners()
+    let config = try store.loadConfig()
+    let content = try store.rebuildAllowedSigners(config: config)
     print(content, terminator: "")
+}
+
+func cmdAddEmail(store: ConfigStore, args: [String]) throws {
+    var newEmail: String? = nil
+    var selector: String? = nil
+
+    var i = 0
+    while i < args.count {
+        switch args[i] {
+        case "--key":
+            i += 1; guard i < args.count else { throw CLIError.missingValue("--key") }
+            selector = args[i]
+        case "--email":
+            i += 1; guard i < args.count else { throw CLIError.missingValue("--email") }
+            newEmail = args[i]
+        default:
+            if args[i].hasPrefix("-") {
+                throw CLIError.invalidArgument("Unknown option for add-email: \(args[i])")
+            }
+            newEmail = args[i]
+        }
+        i += 1
+    }
+
+    guard let emailToAdd = newEmail?.trimmingCharacters(in: .whitespacesAndNewlines), !emailToAdd.isEmpty else {
+        throw CLIError.invalidArgument("Usage: se-ssh-key add-email <EMAIL> [--key <ID|NAME|EMAIL>]")
+    }
+
+    var config = try store.loadConfig()
+    let target = try store.resolveKey(selector: selector, config: config)
+
+    if target.isPrimary {
+        var extra = config.extraPrincipals ?? []
+        if !config.primaryAllPrincipals.contains(where: { $0.lowercased() == emailToAdd.lowercased() }) {
+            extra.append(emailToAdd)
+            config.extraPrincipals = extra
+        }
+    } else {
+        var extras = config.additionalKeys ?? []
+        if let idx = extras.firstIndex(where: { $0.id == target.id }) {
+            var ep = extras[idx].extraPrincipals ?? []
+            if !extras[idx].allPrincipals.contains(where: { $0.lowercased() == emailToAdd.lowercased() }) {
+                ep.append(emailToAdd)
+                extras[idx].extraPrincipals = ep
+                config.additionalKeys = extras
+            }
+        }
+    }
+
+    try store.saveConfig(config)
+    _ = try store.rebuildAllowedSigners(config: config)
+    print("Added alias email '\(emailToAdd)' to key [\(target.id)] (\(target.keyID)) and updated \(store.allowedSignersURL.path).")
+}
+
+func cmdRemove(store: ConfigStore, args: [String]) throws {
+    var selector: String? = nil
+    var i = 0
+    while i < args.count {
+        switch args[i] {
+        case "--email", "--key":
+            i += 1; guard i < args.count else { throw CLIError.missingValue(args[i - 1]) }
+            selector = args[i]
+        default:
+            if args[i].hasPrefix("-") {
+                throw CLIError.invalidArgument("Unknown option for remove: \(args[i])")
+            }
+            selector = args[i]
+        }
+        i += 1
+    }
+
+    guard let sel = selector, !sel.isEmpty else {
+        throw CLIError.invalidArgument("Usage: se-ssh-key remove (--email <EMAIL> | --key <ID|NAME>)")
+    }
+
+    var config = try store.loadConfig()
+    let target = try store.resolveKey(selector: sel, config: config)
+    guard !target.isPrimary else {
+        throw ConfigStoreError.cannotRemovePrimaryKey
+    }
+
+    var extras = config.additionalKeys ?? []
+    extras.removeAll { $0.id == target.id }
+    config.additionalKeys = extras.isEmpty ? nil : extras
+
+    try store.removeKeyFiles(forSlug: target.id)
+    try store.saveConfig(config)
+    _ = try store.rebuildAllowedSigners(config: config)
+    print("Removed additional key [\(target.id)] (\(target.principal), \(target.keyID)) and updated allowed_signers.")
 }
 
 func performSSHSIGSign(
     store: ConfigStore,
-    config: SESSHConfig,
+    key: ResolvedKey,
     message: Data,
     namespace: String,
     hashAlgorithm: OpenSSH.HashAlgorithm
 ) throws -> String {
-    let material = try config.publicKeyMaterial()
+    let material = try key.publicKeyMaterial()
     let prepared = OpenSSH.prepareSignature(
         material: material,
         message: message,
@@ -314,8 +569,9 @@ func performSSHSIGSign(
     let resp = try client.send(AgentRequest(
         action: .sign,
         payloadBase64: prepared.signedData.base64EncodedString(),
+        keyID: key.keyID,
         authMethod: .auto,
-        reason: "Sign \(namespace) payload with Secure Enclave SSH key \(config.keyID)"
+        reason: "Sign \(namespace) payload with Secure Enclave SSH key \(key.keyID) (\(key.principal))"
     ))
 
     guard resp.ok,
@@ -332,6 +588,7 @@ func cmdSign(store: ConfigStore, args: [String]) throws {
     let config = try store.loadConfig()
     var namespace = "file"
     var hashAlg: OpenSSH.HashAlgorithm = .sha512
+    var selector: String? = nil
     var files: [String] = []
 
     var i = 0
@@ -346,6 +603,9 @@ func cmdSign(store: ConfigStore, args: [String]) throws {
                 throw CLIError.invalidArgument("--hash must be `sha512` or `sha256`")
             }
             hashAlg = h
+        case "--email", "--key":
+            i += 1; guard i < args.count else { throw CLIError.missingValue(args[i - 1]) }
+            selector = args[i]
         default:
             if args[i].hasPrefix("-") && args[i] != "-" {
                 throw CLIError.invalidArgument("Unknown option for sign: \(args[i])")
@@ -355,11 +615,13 @@ func cmdSign(store: ConfigStore, args: [String]) throws {
         i += 1
     }
 
+    let targetKey = try store.resolveKey(selector: selector, config: config)
+
     if files.isEmpty || (files.count == 1 && files[0] == "-") {
         let message = FileHandle.standardInput.readDataToEndOfFile()
         let armored = try performSSHSIGSign(
             store: store,
-            config: config,
+            key: targetKey,
             message: message,
             namespace: namespace,
             hashAlgorithm: hashAlg
@@ -370,7 +632,7 @@ func cmdSign(store: ConfigStore, args: [String]) throws {
             let message = try Data(contentsOf: URL(fileURLWithPath: file))
             let armored = try performSSHSIGSign(
                 store: store,
-                config: config,
+                key: targetKey,
                 message: message,
                 namespace: namespace,
                 hashAlgorithm: hashAlg
@@ -387,6 +649,7 @@ func cmdVerify(store: ConfigStore, args: [String]) throws {
     let config = try store.loadConfig()
     var namespace = "file"
     var sigFile: String?
+    var selector: String? = nil
     var file: String?
 
     var i = 0
@@ -398,6 +661,9 @@ func cmdVerify(store: ConfigStore, args: [String]) throws {
         case "-s", "--signature":
             i += 1; guard i < args.count else { throw CLIError.missingValue(args[i - 1]) }
             sigFile = args[i]
+        case "--email", "--key":
+            i += 1; guard i < args.count else { throw CLIError.missingValue(args[i - 1]) }
+            selector = args[i]
         default:
             if args[i].hasPrefix("-") && args[i] != "-" {
                 throw CLIError.invalidArgument("Unknown option for verify: \(args[i])")
@@ -408,7 +674,7 @@ func cmdVerify(store: ConfigStore, args: [String]) throws {
     }
 
     guard let sigPath = sigFile else {
-        throw CLIError.invalidArgument("Usage: se-ssh-key verify -s <sigfile> [-n <namespace>] [<file>]")
+        throw CLIError.invalidArgument("Usage: se-ssh-key verify -s <sigfile> [-n <namespace>] [--email <EMAIL> | --key <ID|NAME>] [<file>]")
     }
 
     let armored = try String(contentsOfFile: sigPath, encoding: .utf8)
@@ -419,14 +685,30 @@ func cmdVerify(store: ConfigStore, args: [String]) throws {
         message = FileHandle.standardInput.readDataToEndOfFile()
     }
 
-    let expectedBlob = try config.publicKeyMaterial().publicKeyBlob()
-    let info = try OpenSSH.verifySignature(
-        armoredSignature: armored,
-        message: message,
-        expectedNamespace: namespace,
-        expectedPublicKeyBlob: expectedBlob
-    )
-    print("Good \"\(info.namespace)\" signature for \(config.principal) with \(OpenSSH.keyType) key \(info.publicKeyMaterial.fingerprintSHA256())")
+    let candidates: [ResolvedKey]
+    if let selector {
+        candidates = [try store.resolveKey(selector: selector, config: config)]
+    } else {
+        candidates = store.allResolvedKeys(config: config)
+    }
+
+    var lastError: Error = OpenSSHError.publicKeyMismatch
+    for key in candidates {
+        let expectedBlob = try key.publicKeyMaterial().publicKeyBlob()
+        do {
+            let info = try OpenSSH.verifySignature(
+                armoredSignature: armored,
+                message: message,
+                expectedNamespace: namespace,
+                expectedPublicKeyBlob: expectedBlob
+            )
+            print("Good \"\(info.namespace)\" signature for \(key.principal) with \(OpenSSH.keyType) key \(info.publicKeyMaterial.fingerprintSHA256())")
+            return
+        } catch {
+            lastError = error
+        }
+    }
+    throw lastError
 }
 
 func cmdPasskey(store: ConfigStore, args: [String]) throws {
@@ -526,19 +808,47 @@ func cmdConfig(store: ConfigStore, args: [String]) throws {
 }
 
 func cmdSetupGit(store: ConfigStore, args: [String]) throws {
-    _ = try store.loadConfig()
-    let scope = args.contains("--local") ? "--local" : "--global"
-    let setAllowedSigners = !args.contains("--no-allowed-signers")
+    let config = try store.loadConfig()
+    var scope = "--global"
+    var setAllowedSigners = true
+    var setUserEmail = false
+    var selector: String? = nil
+
+    var i = 0
+    while i < args.count {
+        switch args[i] {
+        case "--local":
+            scope = "--local"
+        case "--global":
+            scope = "--global"
+        case "--no-allowed-signers":
+            setAllowedSigners = false
+        case "--set-user-email":
+            setUserEmail = true
+        case "--email", "--key":
+            i += 1; guard i < args.count else { throw CLIError.missingValue(args[i - 1]) }
+            selector = args[i]
+        default:
+            throw CLIError.invalidArgument("Unknown option for setup-git: \(args[i])")
+        }
+        i += 1
+    }
+
+    let targetKey = try store.resolveKey(selector: selector, config: config)
     let binPath = resolveInstalledExecutablePath()
 
     var settings: [(String, String)] = [
         ("gpg.format", "ssh"),
         ("gpg.ssh.program", binPath),
-        ("user.signingkey", store.publicKeyURL.path),
+        ("user.signingkey", targetKey.publicKeyURL.path),
         ("commit.gpgsign", "true"),
         ("tag.gpgsign", "true")
     ]
+    if setUserEmail {
+        settings.append(("user.email", targetKey.principal))
+    }
     if setAllowedSigners {
+        _ = try store.rebuildAllowedSigners(config: config)
         settings.append(("gpg.ssh.allowedSignersFile", store.allowedSignersURL.path))
     }
 
@@ -548,7 +858,7 @@ func cmdSetupGit(store: ConfigStore, args: [String]) throws {
             throw CLIError.commandFailed("git config \(scope) \(k) \(v) failed: \(err)")
         }
     }
-    print("Configured git (\(scope)):")
+    print("Configured git (\(scope)) for key [\(targetKey.id)] (\(targetKey.principal)):")
     for (k, v) in settings {
         print("  \(k) = \(v)")
     }
@@ -618,8 +928,12 @@ func cmdSSHKeygenCompat(store: ConfigStore, args: [String]) throws {
         execRealSSHKeygen(store: store, args: args)
     }
 
-    // If caller explicitly specified a DIFFERENT SSH key, delegate to real ssh-keygen
-    if !SSHKeygenCLIParser.keyMatches(requestedKeyFile: parsed.keyFile, config: config, store: store) {
+    // Match `-f <keyFile>` against ALL managed Secure Enclave keys (primary + additional)
+    guard let matchedKey = SSHKeygenCLIParser.findMatchingKey(
+        requestedKeyFile: parsed.keyFile,
+        config: config,
+        store: store
+    ) else {
         execRealSSHKeygen(store: store, args: args)
     }
 
@@ -633,7 +947,7 @@ func cmdSSHKeygenCompat(store: ConfigStore, args: [String]) throws {
         let message = FileHandle.standardInput.readDataToEndOfFile()
         let armored = try performSSHSIGSign(
             store: store,
-            config: config,
+            key: matchedKey,
             message: message,
             namespace: namespace,
             hashAlgorithm: hashAlg
@@ -644,7 +958,7 @@ func cmdSSHKeygenCompat(store: ConfigStore, args: [String]) throws {
             let message = try Data(contentsOf: URL(fileURLWithPath: filePath))
             let armored = try performSSHSIGSign(
                 store: store,
-                config: config,
+                key: matchedKey,
                 message: message,
                 namespace: namespace,
                 hashAlgorithm: hashAlg
@@ -700,6 +1014,8 @@ do {
         switch first {
         case "init":
             try cmdInit(store: store, args: rest)
+        case "list":
+            try cmdList(store: store)
         case "status":
             try cmdStatus(store: store)
         case "unlock":
@@ -707,9 +1023,13 @@ do {
         case "lock":
             try cmdLock(store: store)
         case "export-public":
-            try cmdExportPublic(store: store)
+            try cmdExportPublic(store: store, args: rest)
         case "export-allowed-signers":
             try cmdExportAllowedSigners(store: store)
+        case "add-email":
+            try cmdAddEmail(store: store, args: rest)
+        case "remove":
+            try cmdRemove(store: store, args: rest)
         case "sign":
             try cmdSign(store: store, args: rest)
         case "verify":

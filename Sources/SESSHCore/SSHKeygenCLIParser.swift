@@ -84,7 +84,6 @@ public enum SSHKeygenCLIParser {
                     result.options.append(args[i])
                 }
             case "-r":
-                // Revocation file (used in verify); consume its argument
                 if i + 1 < args.count {
                     i += 1
                 }
@@ -114,39 +113,56 @@ public enum SSHKeygenCLIParser {
         return result
     }
 
-    /// Determines whether `-f <keyFile>` refers to our configured Secure Enclave SSH key.
+    /// Finds the managed Secure Enclave SSH key (primary or additional) matching `-f <keyFile>`.
     /// Supports:
-    /// - Path pointing to `~/.se-ssh-key/id_ecdsa.pub` (or symlink resolving to it)
+    /// - Path pointing to any managed `id_ecdsa.pub` (or symlink resolving to it)
     /// - Any file (including Git's temporary `.git_signing_key_tmp*` for `key::` literals) whose
-    ///   OpenSSH public key blob matches our Secure Enclave public key blob
+    ///   OpenSSH public key blob matches a managed Secure Enclave public key blob
     /// - Direct literal `key::ecdsa-sha2-nistp256 ...` or raw `ecdsa-sha2-nistp256 ...` string
-    /// - Fingerprint (`SHA256:...`) or short key ID match
-    public static func keyMatches(requestedKeyFile: String?, config: SESSHConfig, store: ConfigStore) -> Bool {
+    /// - Fingerprint (`SHA256:...`), short key ID, slug/name, or principal email match
+    public static func findMatchingKey(
+        requestedKeyFile: String?,
+        config: SESSHConfig,
+        store: ConfigStore
+    ) -> ResolvedKey? {
+        let allKeys = store.allResolvedKeys(config: config)
         guard let requested = requestedKeyFile?.trimmingCharacters(in: .whitespacesAndNewlines),
               !requested.isEmpty else {
-            return true
+            return allKeys.first
         }
 
-        // 1. Direct fingerprint / keyID match
-        if requested == config.fingerprint || requested.uppercased() == config.keyID.uppercased() {
-            return true
+        // 1. Direct fingerprint / keyID / slug / principal match
+        let lower = requested.lowercased()
+        let upper = requested.uppercased()
+        for key in allKeys {
+            if requested == key.fingerprint
+                || upper == key.keyID.uppercased()
+                || lower == key.id.lowercased()
+                || key.allPrincipals.contains(where: { $0.lowercased() == lower }) {
+                return key
+            }
         }
 
-        // 2. Direct path match with stored id_ecdsa.pub
+        // 2. Direct path match with any stored id_ecdsa.pub
         let expanded = (requested as NSString).expandingTildeInPath
         let requestedURL = URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath()
-        let storedPubURL = store.publicKeyURL.standardizedFileURL.resolvingSymlinksInPath()
-        if requestedURL.path == storedPubURL.path {
-            return true
+        for key in allKeys {
+            let storedPubURL = key.publicKeyURL.standardizedFileURL.resolvingSymlinksInPath()
+            if requestedURL.path == storedPubURL.path {
+                return key
+            }
         }
 
-        guard let expectedBlob = try? config.publicKeyMaterial().publicKeyBlob() else {
-            return false
+        let keyBlobs: [(ResolvedKey, Data)] = allKeys.compactMap { key in
+            guard let blob = try? key.publicKeyMaterial().publicKeyBlob() else { return nil }
+            return (key, blob)
         }
 
         // 3. Literal key string (e.g. `key::ecdsa-sha2-nistp256 ...`)
-        if let parsed = OpenSSH.parsePublicKeyLine(requested) {
-            return parsed.keyType == OpenSSH.keyType && parsed.blob == expectedBlob
+        if let parsed = OpenSSH.parsePublicKeyLine(requested), parsed.keyType == OpenSSH.keyType {
+            if let hit = keyBlobs.first(where: { $0.1 == parsed.blob }) {
+                return hit.0
+            }
         }
 
         // 4. Read file contents and compare OpenSSH public key blob (handles Git tmp key files & copies)
@@ -154,14 +170,19 @@ public enum SSHKeygenCLIParser {
             for line in content.components(separatedBy: .newlines) {
                 let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed.isEmpty || trimmed.hasPrefix("#") { continue }
-                if let parsed = OpenSSH.parsePublicKeyLine(trimmed) {
-                    if parsed.keyType == OpenSSH.keyType && parsed.blob == expectedBlob {
-                        return true
+                if let parsed = OpenSSH.parsePublicKeyLine(trimmed), parsed.keyType == OpenSSH.keyType {
+                    if let hit = keyBlobs.first(where: { $0.1 == parsed.blob }) {
+                        return hit.0
                     }
                 }
             }
         }
 
-        return false
+        return nil
+    }
+
+    /// Backwards-compatible boolean wrapper around `findMatchingKey`.
+    public static func keyMatches(requestedKeyFile: String?, config: SESSHConfig, store: ConfigStore) -> Bool {
+        findMatchingKey(requestedKeyFile: requestedKeyFile, config: config, store: store) != nil
     }
 }

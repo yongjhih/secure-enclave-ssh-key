@@ -18,6 +18,8 @@ public struct AgentRequest: Codable, Sendable {
     public let action: Action
     /// Base64-encoded SSHSIG pre-sign payload (`"SSHSIG" || ...`) for `.sign`
     public let payloadBase64: String?
+    /// Optional target key selector (keyID, slug, fingerprint, or principal email) for `.sign`; defaults to primary key.
+    public let keyID: String?
     /// Auth method preference (for `.unlock` and `.sign`)
     public let authMethod: AgentAuthRequestMethod?
     /// Human-readable reason shown in Touch ID / Passkey prompt
@@ -28,12 +30,14 @@ public struct AgentRequest: Codable, Sendable {
     public init(
         action: Action,
         payloadBase64: String? = nil,
+        keyID: String? = nil,
         authMethod: AgentAuthRequestMethod? = nil,
         reason: String? = nil,
         authToken: String? = nil
     ) {
         self.action = action
         self.payloadBase64 = payloadBase64
+        self.keyID = keyID
         self.authMethod = authMethod
         self.reason = reason
         self.authToken = authToken

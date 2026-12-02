@@ -94,21 +94,39 @@ se-ssh-key verify -n release -s artifact.tar.gz.sig artifact.tar.gz
 
 ---
 
+### 6. 多重 Email 與 Bot 帳號（多金鑰 + 別名）
+
+- **獨立 GitHub 帳號 / Bot 帳號**（GitHub 不允許不同帳號重複綁定同一把 SSH 金鑰）：直接帶新的 `--email` 再次執行 `se-ssh-key init`，會在不覆蓋主金鑰的前提下建立獨立的 Secure Enclave 金鑰，並自動合併寫入 `~/.se-ssh-key/allowed_signers`：
+  ```bash
+  se-ssh-key init --email "364063943+repropertyx-bot@users.noreply.github.com" --name bot
+  se-ssh-key export-public --email "364063943+repropertyx-bot@users.noreply.github.com"
+  se-ssh-key setup-git --local --email "364063943+repropertyx-bot@users.noreply.github.com" --set-user-email
+  ```
+- **同一 GitHub 帳號的多個已驗證 Email**：直接替現有金鑰新增別名 email 即可讓 `git verify-commit` 驗證全部位址：
+  ```bash
+  se-ssh-key add-email "work@company.com"
+  ```
+
+---
+
 ## 常用指令一覽
 
 | 指令 | 說明 |
 | :--- | :--- |
-| `se-ssh-key init [options]` | 產生 Secure Enclave P-256 SSH 簽章金鑰（`--email`、`--comment`、`--auth-mode touchid\|hybrid`、`--ttl 1..300`、`--setup-git`、`--force`） |
-| `se-ssh-key status` | 顯示金鑰指紋、Agent 狀態、驗證模式、Passkey 狀態與剩餘解鎖秒數 |
+| `se-ssh-key init [options]` | 產生 Secure Enclave P-256 SSH 簽章金鑰；傳入新 `--email` 可新增獨立 Bot / 工作金鑰（`--email`、`--name`、`--comment`、`--auth-mode touchid\|hybrid`、`--ttl 1..300`、`--setup-git`、`--global\|--local`、`--force`） |
+| `se-ssh-key list` | 列出所有管理的 Secure Enclave SSH 簽章金鑰（主金鑰與額外金鑰） |
+| `se-ssh-key status` | 顯示金鑰指紋、Agent 狀態、額外金鑰、驗證模式、Passkey 狀態與剩餘解鎖秒數 |
 | `se-ssh-key unlock [--touchid\|--passkey]` | 手動啟用簽章視窗（最長 300 秒） |
 | `se-ssh-key lock` | 立即鎖定並失效目前 `LAContext` / Session |
-| `se-ssh-key export-public` | 輸出標準 OpenSSH 公鑰（`ecdsa-sha2-nistp256 ...`） |
-| `se-ssh-key export-allowed-signers` | 輸出 `allowed_signers` 設定行，供本機或團隊驗章使用 |
-| `se-ssh-key sign [-n <ns>] [--hash sha512\|sha256] [<file>]` | 對檔案或 stdin 產生標準 `SSHSIG` 簽章 |
-| `se-ssh-key verify -s <sigfile> [-n <ns>] [<file>]` | 使用原生 CryptoKit 驗證 `SSHSIG` 簽章 |
+| `se-ssh-key export-public [--email ...\|--key ...]` | 輸出指定金鑰的標準 OpenSSH 公鑰（`ecdsa-sha2-nistp256 ...`） |
+| `se-ssh-key export-allowed-signers` | 輸出涵蓋所有管理金鑰的 `allowed_signers` 設定 |
+| `se-ssh-key add-email <email> [--key ...]` | 替既有金鑰新增別名 email 並更新 `allowed_signers` |
+| `se-ssh-key remove (--email ...\|--key ...)` | 移除額外新增的簽章金鑰 |
+| `se-ssh-key sign [--email ...\|--key ...] [-n <ns>] [--hash sha512\|sha256] [<file>]` | 對檔案或 stdin 產生標準 `SSHSIG` 簽章 |
+| `se-ssh-key verify -s <sigfile> [-n <ns>] [--email ...\|--key ...] [<file>]` | 使用原生 CryptoKit 驗證 `SSHSIG` 簽章 |
 | `se-ssh-key passkey register\|auth\|remove` | 透過本機 ephemeral `http://localhost:<port>` 註冊、測試或移除 WebAuthn/FIDO2 Passkey |
 | `se-ssh-key config [--ttl 1..300] [--prefer-auth touchid\|passkey]` | 調整自動簽章視窗秒數與預設啟用方式 |
-| `se-ssh-key setup-git [--global\|--local] [--no-allowed-signers]` | 自動設定 `gpg.format=ssh`、`gpg.ssh.program`、`user.signingkey`、`gpg.ssh.allowedSignersFile` |
+| `se-ssh-key setup-git [--global\|--local] [--email ...\|--key ...] [--set-user-email] [--no-allowed-signers]` | 自動設定 `gpg.format=ssh`、`gpg.ssh.program`、`user.signingkey`、`gpg.ssh.allowedSignersFile` |
 | `se-ssh-key agent [--foreground] [--tcp-port <PORT>] [--stop]` | 管理本機簽章 Agent 與 Docker / Dev Container TCP Bridge（預設 port `19824`，搭配 `bin/se-ssh-key-remote`） |
 
 ---

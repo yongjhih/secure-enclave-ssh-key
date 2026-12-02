@@ -42,54 +42,47 @@ public struct PasskeyCredential: Codable, Sendable, Equatable {
     }
 }
 
-public struct SESSHConfig: Codable, Sendable, Equatable {
-    /// Hard upper bound matching macOS `LATouchIDAuthenticationMaximumAllowableReuseDuration` (5 minutes).
-    public static let maxHardwareTTLSeconds: Int = 300
-    public static let defaultTTLSeconds: Int = 300
-
-    public var version: Int
+/// An additional independent Secure Enclave SSH signing key managed alongside the primary key
+/// (e.g. for a separate GitHub bot account or work identity).
+public struct ManagedKeyEntry: Codable, Sendable, Equatable {
+    public var id: String
     public var keyID: String
     public var fingerprint: String
     public var principal: String
+    public var extraPrincipals: [String]?
     public var comment: String
     public var creationTime: UInt32
     public var publicKeyX963Base64: String
     public var authMode: AuthMode
-    public var preferredAuth: PreferredAuth
-    public var ttlSeconds: Int
-    public var passkey: PasskeyCredential?
-    public var realSSHKeygenPath: String?
 
     public init(
-        version: Int = 1,
+        id: String,
         keyID: String,
         fingerprint: String,
         principal: String,
+        extraPrincipals: [String]? = nil,
         comment: String,
         creationTime: UInt32,
         publicKeyX963Base64: String,
-        authMode: AuthMode = .touchid,
-        preferredAuth: PreferredAuth = .touchid,
-        ttlSeconds: Int = SESSHConfig.defaultTTLSeconds,
-        passkey: PasskeyCredential? = nil,
-        realSSHKeygenPath: String? = nil
+        authMode: AuthMode = .touchid
     ) {
-        self.version = version
+        self.id = id
         self.keyID = keyID
         self.fingerprint = fingerprint
         self.principal = principal
+        self.extraPrincipals = extraPrincipals
         self.comment = comment
         self.creationTime = creationTime
         self.publicKeyX963Base64 = publicKeyX963Base64
         self.authMode = authMode
-        self.preferredAuth = preferredAuth
-        self.ttlSeconds = SESSHConfig.clampTTL(ttlSeconds)
-        self.passkey = passkey
-        self.realSSHKeygenPath = realSSHKeygenPath
     }
 
-    public static func clampTTL(_ seconds: Int) -> Int {
-        max(1, min(seconds, maxHardwareTTLSeconds))
+    public var allPrincipals: [String] {
+        var result = [principal]
+        for p in extraPrincipals ?? [] where !result.contains(p) {
+            result.append(p)
+        }
+        return result
     }
 
     public func publicKeyMaterial() throws -> OpenSSH.PublicKeyMaterial {
@@ -100,9 +93,134 @@ public struct SESSHConfig: Codable, Sendable, Equatable {
     }
 }
 
+/// Unified resolved representation of either the primary key or an additional managed key.
+public struct ResolvedKey: Sendable, Equatable {
+    public let isPrimary: Bool
+    public let id: String
+    public let keyID: String
+    public let fingerprint: String
+    public let principal: String
+    public let allPrincipals: [String]
+    public let comment: String
+    public let creationTime: UInt32
+    public let publicKeyX963Base64: String
+    public let authMode: AuthMode
+    public let keyBlobURL: URL
+    public let publicKeyURL: URL
+
+    public func publicKeyMaterial() throws -> OpenSSH.PublicKeyMaterial {
+        guard let data = Data(base64Encoded: publicKeyX963Base64) else {
+            throw ConfigStoreError.corruptPublicKey
+        }
+        return try OpenSSH.PublicKeyMaterial(publicKeyX963: data)
+    }
+}
+
+public struct SESSHConfig: Codable, Sendable, Equatable {
+    /// Hard upper bound matching macOS `LATouchIDAuthenticationMaximumAllowableReuseDuration` (5 minutes).
+    public static let maxHardwareTTLSeconds: Int = 300
+    public static let defaultTTLSeconds: Int = 300
+
+    public var version: Int
+    public var keyID: String
+    public var fingerprint: String
+    public var principal: String
+    public var extraPrincipals: [String]?
+    public var comment: String
+    public var creationTime: UInt32
+    public var publicKeyX963Base64: String
+    public var authMode: AuthMode
+    public var preferredAuth: PreferredAuth
+    public var ttlSeconds: Int
+    public var passkey: PasskeyCredential?
+    public var realSSHKeygenPath: String?
+    public var additionalKeys: [ManagedKeyEntry]?
+
+    public init(
+        version: Int = 1,
+        keyID: String,
+        fingerprint: String,
+        principal: String,
+        extraPrincipals: [String]? = nil,
+        comment: String,
+        creationTime: UInt32,
+        publicKeyX963Base64: String,
+        authMode: AuthMode = .touchid,
+        preferredAuth: PreferredAuth = .touchid,
+        ttlSeconds: Int = SESSHConfig.defaultTTLSeconds,
+        passkey: PasskeyCredential? = nil,
+        realSSHKeygenPath: String? = nil,
+        additionalKeys: [ManagedKeyEntry]? = nil
+    ) {
+        self.version = version
+        self.keyID = keyID
+        self.fingerprint = fingerprint
+        self.principal = principal
+        self.extraPrincipals = extraPrincipals
+        self.comment = comment
+        self.creationTime = creationTime
+        self.publicKeyX963Base64 = publicKeyX963Base64
+        self.authMode = authMode
+        self.preferredAuth = preferredAuth
+        self.ttlSeconds = SESSHConfig.clampTTL(ttlSeconds)
+        self.passkey = passkey
+        self.realSSHKeygenPath = realSSHKeygenPath
+        self.additionalKeys = additionalKeys
+    }
+
+    public static func clampTTL(_ seconds: Int) -> Int {
+        max(1, min(seconds, maxHardwareTTLSeconds))
+    }
+
+    public var primaryAllPrincipals: [String] {
+        var result = [principal]
+        for p in extraPrincipals ?? [] where !result.contains(p) {
+            result.append(p)
+        }
+        return result
+    }
+
+    public func publicKeyMaterial() throws -> OpenSSH.PublicKeyMaterial {
+        guard let data = Data(base64Encoded: publicKeyX963Base64) else {
+            throw ConfigStoreError.corruptPublicKey
+        }
+        return try OpenSSH.PublicKeyMaterial(publicKeyX963: data)
+    }
+
+    /// Generates a safe filesystem directory slug from a label or email address.
+    public static func makeKeySlug(from raw: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var out = ""
+        var lastWasDash = false
+        for ch in lower {
+            if ch.isASCII && (ch.isLetter || ch.isNumber) {
+                out.append(ch)
+                lastWasDash = false
+            } else if !lastWasDash && !out.isEmpty {
+                out.append("-")
+                lastWasDash = true
+            }
+        }
+        while out.hasSuffix("-") {
+            out.removeLast()
+        }
+        if out.isEmpty {
+            return "key"
+        }
+        if out.count > 64 {
+            out = String(out.prefix(64))
+            while out.hasSuffix("-") { out.removeLast() }
+        }
+        return out
+    }
+}
+
 public enum ConfigStoreError: Error, LocalizedError {
     case notInitialized(URL)
     case alreadyInitialized(URL)
+    case keyAlreadyExists(String)
+    case keyNotFound(String)
+    case cannotRemovePrimaryKey
     case corruptPublicKey
     case missingKeyBlob(URL)
 
@@ -112,6 +230,12 @@ public enum ConfigStoreError: Error, LocalizedError {
             return "se-ssh-key is not initialized in \(dir.path). Run `se-ssh-key init` first."
         case .alreadyInitialized(let dir):
             return "se-ssh-key is already initialized in \(dir.path). Pass --force to overwrite."
+        case .keyAlreadyExists(let id):
+            return "A Secure Enclave SSH key for '\(id)' already exists. Pass --force to overwrite it, or specify a different --email / --name."
+        case .keyNotFound(let selector):
+            return "No managed Secure Enclave SSH key matches '\(selector)'. Run `se-ssh-key list` to inspect keys."
+        case .cannotRemovePrimaryKey:
+            return "Cannot remove the primary key via `remove`. Use `se-ssh-key init --force` to rotate it."
         case .corruptPublicKey:
             return "Stored public key in config.json is corrupted."
         case .missingKeyBlob(let url):
@@ -126,6 +250,7 @@ public final class ConfigStore: Sendable {
     public var configURL: URL { homeDir.appendingPathComponent("config.json") }
     public var keyBlobURL: URL { homeDir.appendingPathComponent("key.se") }
     public var publicKeyURL: URL { homeDir.appendingPathComponent("id_ecdsa.pub") }
+    public var keysDirURL: URL { homeDir.appendingPathComponent("keys", isDirectory: true) }
     public var allowedSignersURL: URL { homeDir.appendingPathComponent("allowed_signers") }
     public var socketURL: URL { homeDir.appendingPathComponent("agent.sock") }
     public var pidURL: URL { homeDir.appendingPathComponent("agent.pid") }
@@ -149,14 +274,111 @@ public final class ConfigStore: Sendable {
         FileManager.default.fileExists(atPath: keyBlobURL.path)
     }
 
+    public func keyDirectoryURL(forSlug slug: String) -> URL {
+        keysDirURL.appendingPathComponent(slug, isDirectory: true)
+    }
+
+    public func keyBlobURL(forSlug slug: String) -> URL {
+        keyDirectoryURL(forSlug: slug).appendingPathComponent("key.se")
+    }
+
+    public func publicKeyURL(forSlug slug: String) -> URL {
+        keyDirectoryURL(forSlug: slug).appendingPathComponent("id_ecdsa.pub")
+    }
+
+    /// Returns all managed keys: primary key first, followed by any additional keys.
+    public func allResolvedKeys(config: SESSHConfig) -> [ResolvedKey] {
+        var result: [ResolvedKey] = [
+            ResolvedKey(
+                isPrimary: true,
+                id: "default",
+                keyID: config.keyID,
+                fingerprint: config.fingerprint,
+                principal: config.principal,
+                allPrincipals: config.primaryAllPrincipals,
+                comment: config.comment,
+                creationTime: config.creationTime,
+                publicKeyX963Base64: config.publicKeyX963Base64,
+                authMode: config.authMode,
+                keyBlobURL: keyBlobURL,
+                publicKeyURL: publicKeyURL
+            )
+        ]
+        for entry in config.additionalKeys ?? [] {
+            result.append(
+                ResolvedKey(
+                    isPrimary: false,
+                    id: entry.id,
+                    keyID: entry.keyID,
+                    fingerprint: entry.fingerprint,
+                    principal: entry.principal,
+                    allPrincipals: entry.allPrincipals,
+                    comment: entry.comment,
+                    creationTime: entry.creationTime,
+                    publicKeyX963Base64: entry.publicKeyX963Base64,
+                    authMode: entry.authMode,
+                    keyBlobURL: keyBlobURL(forSlug: entry.id),
+                    publicKeyURL: publicKeyURL(forSlug: entry.id)
+                )
+            )
+        }
+        return result
+    }
+
+    /// Resolves a managed key by optional selector (matching slug/id, keyID, fingerprint, principal email, or pub path).
+    /// Returns the primary key when `selector` is nil or empty.
+    public func resolveKey(selector: String?, config: SESSHConfig) throws -> ResolvedKey {
+        let keys = allResolvedKeys(config: config)
+        guard let raw = selector?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return keys[0]
+        }
+        let lower = raw.lowercased()
+        let upper = raw.uppercased()
+        for k in keys {
+            if k.id.lowercased() == lower
+                || k.keyID.uppercased() == upper
+                || k.fingerprint == raw
+                || k.principal.lowercased() == lower
+                || k.allPrincipals.contains(where: { $0.lowercased() == lower })
+                || k.publicKeyURL.path == raw {
+                return k
+            }
+        }
+        throw ConfigStoreError.keyNotFound(raw)
+    }
+
+    /// Rebuilds the combined `allowed_signers` file covering all managed keys and all of their principal emails.
+    public func rebuildAllowedSigners(config: SESSHConfig) throws -> String {
+        var lines: [String] = []
+        for k in allResolvedKeys(config: config) {
+            let material = try k.publicKeyMaterial()
+            for principal in k.allPrincipals {
+                lines.append(material.allowedSignersLine(principal: principal, namespaces: "git"))
+            }
+        }
+        let content = lines.joined()
+        try saveAllowedSigners(content)
+        return content
+    }
+
     public func ensureHomeDirectory() throws {
+        try ensureDirectory(homeDir, mode: 0o700)
+    }
+
+    public func ensureKeyDirectory(forSlug slug: String) throws {
+        try ensureHomeDirectory()
+        try ensureDirectory(keysDirURL, mode: 0o700)
+        try ensureDirectory(keyDirectoryURL(forSlug: slug), mode: 0o700)
+    }
+
+    private func ensureDirectory(_ dir: URL, mode: Int16) throws {
         let fm = FileManager.default
-        if !fm.fileExists(atPath: homeDir.path) {
-            try fm.createDirectory(at: homeDir, withIntermediateDirectories: true, attributes: [
-                .posixPermissions: 0o700
+        if !fm.fileExists(atPath: dir.path) {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [
+                .posixPermissions: mode
             ])
         } else {
-            try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: homeDir.path)
+            try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: dir.path)
         }
     }
 
@@ -181,10 +403,18 @@ public final class ConfigStore: Sendable {
     }
 
     public func loadKeyBlob() throws -> Data {
-        guard FileManager.default.fileExists(atPath: keyBlobURL.path) else {
-            throw ConfigStoreError.missingKeyBlob(keyBlobURL)
+        try loadKeyBlob(at: keyBlobURL)
+    }
+
+    public func loadKeyBlob(for key: ResolvedKey) throws -> Data {
+        try loadKeyBlob(at: key.keyBlobURL)
+    }
+
+    public func loadKeyBlob(at url: URL) throws -> Data {
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            throw ConfigStoreError.missingKeyBlob(url)
         }
-        return try Data(contentsOf: keyBlobURL)
+        return try Data(contentsOf: url)
     }
 
     public func saveKeyBlob(_ blob: Data) throws {
@@ -192,9 +422,19 @@ public final class ConfigStore: Sendable {
         try writeRestrictedFile(blob, to: keyBlobURL, mode: 0o600)
     }
 
+    public func saveKeyBlob(_ blob: Data, forSlug slug: String) throws {
+        try ensureKeyDirectory(forSlug: slug)
+        try writeRestrictedFile(blob, to: keyBlobURL(forSlug: slug), mode: 0o600)
+    }
+
     public func savePublicKey(_ pubLine: String) throws {
         try ensureHomeDirectory()
         try writeRestrictedFile(Data(pubLine.utf8), to: publicKeyURL, mode: 0o644)
+    }
+
+    public func savePublicKey(_ pubLine: String, forSlug slug: String) throws {
+        try ensureKeyDirectory(forSlug: slug)
+        try writeRestrictedFile(Data(pubLine.utf8), to: publicKeyURL(forSlug: slug), mode: 0o644)
     }
 
     public func loadPublicKey() throws -> String {
@@ -202,6 +442,20 @@ public final class ConfigStore: Sendable {
             throw ConfigStoreError.notInitialized(homeDir)
         }
         return try String(contentsOf: publicKeyURL, encoding: .utf8)
+    }
+
+    public func loadPublicKey(for key: ResolvedKey) throws -> String {
+        guard FileManager.default.fileExists(atPath: key.publicKeyURL.path) else {
+            throw ConfigStoreError.keyNotFound(key.id)
+        }
+        return try String(contentsOf: key.publicKeyURL, encoding: .utf8)
+    }
+
+    public func removeKeyFiles(forSlug slug: String) throws {
+        let dir = keyDirectoryURL(forSlug: slug)
+        if FileManager.default.fileExists(atPath: dir.path) {
+            try FileManager.default.removeItem(at: dir)
+        }
     }
 
     public func saveAllowedSigners(_ content: String) throws {

@@ -103,6 +103,7 @@ public final class AgentSession {
     /// do not begin with the `"SSHSIG"` magic preamble.
     public func sign(
         data: Data,
+        keyID: String? = nil,
         authMethod: AgentAuthRequestMethod = .auto,
         reason: String? = nil
     ) throws -> Data {
@@ -111,7 +112,8 @@ public final class AgentSession {
         }
 
         var config = try store.loadConfig()
-        let keyBlob = try store.loadKeyBlob()
+        let resolvedKey = try store.resolveKey(selector: keyID, config: config)
+        let keyBlob = try store.loadKeyBlob(for: resolvedKey)
         let ttl = SESSHConfig.clampTTL(config.ttlSeconds)
 
         // Check active session first
@@ -121,13 +123,17 @@ public final class AgentSession {
         let cachedCtx = activeContext
         lockObj.unlock()
 
-        if isUnlocked {
+        // If target key enforces hardware .userPresence (.touchid) but current session has no LAContext
+        // (e.g. unlocked via standalone passkey for a hybrid key), force fresh hardware authentication.
+        let canReuseSession = isUnlocked && (resolvedKey.authMode == .hybrid || cachedCtx != nil)
+
+        if canReuseSession {
             do {
                 return try signer.sign(data: data, keyBlob: keyBlob, context: cachedCtx)
             } catch {
                 // If Secure Enclave invalidated the ACM context early (e.g. Mac slept/locked),
                 // drop the stale session and fall through to fresh authentication once.
-                if config.authMode == .touchid {
+                if resolvedKey.authMode == .touchid {
                     lock()
                 } else {
                     throw error
@@ -136,9 +142,10 @@ public final class AgentSession {
         }
 
         // Session expired or not yet active -> re-activate
-        let promptReason = reason ?? "Unlock Secure Enclave SSH key for git signing (valid for \(ttl)s)"
+        let promptReason = reason ?? "Unlock Secure Enclave SSH key \(resolvedKey.keyID) (\(resolvedKey.principal)) for signing (valid for \(ttl)s)"
         let (freshCtx, methodLabel) = try performAuthentication(
             config: &config,
+            targetAuthMode: resolvedKey.authMode,
             requested: authMethod,
             ttl: ttl,
             reason: promptReason
@@ -157,10 +164,12 @@ public final class AgentSession {
 
     private func performAuthentication(
         config: inout SESSHConfig,
+        targetAuthMode: AuthMode? = nil,
         requested: AgentAuthRequestMethod,
         ttl: Int,
         reason: String
     ) throws -> (LAContext?, String) {
+        let effectiveAuthMode = targetAuthMode ?? config.authMode
         let effectiveMethod: PreferredAuth = switch requested {
         case .touchid:
             .touchid
@@ -170,7 +179,7 @@ public final class AgentSession {
             config.preferredAuth
         }
 
-        switch (config.authMode, effectiveMethod) {
+        switch (effectiveAuthMode, effectiveMethod) {
         case (.touchid, .touchid):
             let ctx = try authProvider.authenticateTouchID(reason: reason, reuseDurationSeconds: ttl)
             return (ctx, "touchid")

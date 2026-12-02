@@ -1,0 +1,274 @@
+{
+  "commit": {
+    "sha": "c8b674fc94a64c238ef33c5e3466ca8298dbc182",
+    "shortSha": "c8b674f",
+    "message": "docs: add GitHub Pages, covpages, Docker wrapper, and Dev Container",
+    "author": "Yongjhih Chen",
+    "date": "2026-12-02T15:55:35.000Z",
+    "branch": "main"
+  },
+  "summary": {
+    "lines": {
+      "total": 2530,
+      "covered": 1570,
+      "skipped": 960,
+      "pct": 62.06
+    },
+    "functions": {
+      "total": 242,
+      "covered": 179,
+      "skipped": 63,
+      "pct": 73.97
+    },
+    "branches": {
+      "total": 0,
+      "covered": 0,
+      "skipped": 0,
+      "pct": 100
+    }
+  },
+  "folderSummaries": {
+    "": {
+      "lines": {
+        "total": 2530,
+        "covered": 1570,
+        "skipped": 960,
+        "pct": 62.06
+      },
+      "functions": {
+        "total": 242,
+        "covered": 179,
+        "skipped": 63,
+        "pct": 73.97
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources": {
+      "lines": {
+        "total": 2530,
+        "covered": 1570,
+        "skipped": 960,
+        "pct": 62.06
+      },
+      "functions": {
+        "total": 242,
+        "covered": 179,
+        "skipped": 63,
+        "pct": 73.97
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore": {
+      "lines": {
+        "total": 2530,
+        "covered": 1570,
+        "skipped": 960,
+        "pct": 62.06
+      },
+      "functions": {
+        "total": 242,
+        "covered": 179,
+        "skipped": 63,
+        "pct": 73.97
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    }
+  },
+  "fileSummaries": {
+    "Sources/SESSHCore/AgentClient.swift": {
+      "lines": {
+        "total": 176,
+        "covered": 112,
+        "skipped": 64,
+        "pct": 63.64
+      },
+      "functions": {
+        "total": 13,
+        "covered": 9,
+        "skipped": 4,
+        "pct": 69.23
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/AgentProtocol.swift": {
+      "lines": {
+        "total": 33,
+        "covered": 33,
+        "skipped": 0,
+        "pct": 100
+      },
+      "functions": {
+        "total": 5,
+        "covered": 5,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/AgentServer.swift": {
+      "lines": {
+        "total": 348,
+        "covered": 295,
+        "skipped": 53,
+        "pct": 84.77
+      },
+      "functions": {
+        "total": 26,
+        "covered": 24,
+        "skipped": 2,
+        "pct": 92.31
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/AgentSession.swift": {
+      "lines": {
+        "total": 206,
+        "covered": 179,
+        "skipped": 27,
+        "pct": 86.89
+      },
+      "functions": {
+        "total": 22,
+        "covered": 17,
+        "skipped": 5,
+        "pct": 77.27
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/ConfigStore.swift": {
+      "lines": {
+        "total": 363,
+        "covered": 238,
+        "skipped": 125,
+        "pct": 65.56
+      },
+      "functions": {
+        "total": 63,
+        "covered": 47,
+        "skipped": 16,
+        "pct": 74.6
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/OpenSSH.swift": {
+      "lines": {
+        "total": 317,
+        "covered": 272,
+        "skipped": 45,
+        "pct": 85.8
+      },
+      "functions": {
+        "total": 37,
+        "covered": 35,
+        "skipped": 2,
+        "pct": 94.59
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/SSHKeygenCLIParser.swift": {
+      "lines": {
+        "total": 168,
+        "covered": 152,
+        "skipped": 16,
+        "pct": 90.48
+      },
+      "functions": {
+        "total": 19,
+        "covered": 19,
+        "skipped": 0,
+        "pct": 100
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/SecureEnclaveSigner.swift": {
+      "lines": {
+        "total": 103,
+        "covered": 42,
+        "skipped": 61,
+        "pct": 40.78
+      },
+      "functions": {
+        "total": 10,
+        "covered": 4,
+        "skipped": 6,
+        "pct": 40
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    },
+    "Sources/SESSHCore/WebAuthnPasskey.swift": {
+      "lines": {
+        "total": 816,
+        "covered": 247,
+        "skipped": 569,
+        "pct": 30.27
+      },
+      "functions": {
+        "total": 47,
+        "covered": 19,
+        "skipped": 28,
+        "pct": 40.43
+      },
+      "branches": {
+        "total": 0,
+        "covered": 0,
+        "skipped": 0,
+        "pct": 100
+      }
+    }
+  }
+}

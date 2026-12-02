@@ -280,6 +280,7 @@ public final class AgentServer {
                 }
                 let rawSig = try session.sign(
                     data: payload,
+                    keyID: request.keyID,
                     authMethod: request.authMethod ?? .auto,
                     reason: request.reason
                 )

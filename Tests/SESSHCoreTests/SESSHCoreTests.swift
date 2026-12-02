@@ -638,6 +638,139 @@ final class SESSHCoreTests: XCTestCase {
         XCTAssertTrue(cliVerify.stdout.contains("Good \"release\" signature"))
     }
 
+    // MARK: - Multi-Key & Multi-Email (Bot Account + Alias Principals)
+
+    func testMultiKeyAndBotEmailRoutingEndToEnd() throws {
+        guard SecureEnclaveSigner.isAvailable else {
+            throw XCTSkip("Secure Enclave unavailable")
+        }
+
+        let bundleURL = Bundle(for: type(of: self)).bundleURL
+        let binURL = bundleURL.deletingLastPathComponent().appendingPathComponent("se-ssh-key")
+        guard FileManager.default.isExecutableFile(atPath: binURL.path) else {
+            throw XCTSkip("se-ssh-key binary not built at \(binURL.path)")
+        }
+
+        XCTAssertEqual(
+            SESSHConfig.makeKeySlug(from: "364063943+repropertyx-bot@users.noreply.github.com"),
+            "364063943-repropertyx-bot-users-noreply-github-com"
+        )
+
+        let tmpRoot = URL(fileURLWithPath: "/tmp/se-ssh-multi-\(UUID().uuidString.prefix(8))")
+        let homeDir = tmpRoot.appendingPathComponent("sehome", isDirectory: true)
+        let repoPrimary = tmpRoot.appendingPathComponent("repo-primary", isDirectory: true)
+        let repoBot = tmpRoot.appendingPathComponent("repo-bot", isDirectory: true)
+        try FileManager.default.createDirectory(at: homeDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoPrimary, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: repoBot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let env = [
+            "SE_SSH_KEY_HOME": homeDir.path,
+            "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+            "HOME": tmpRoot.path,
+            "GIT_CONFIG_NOSYSTEM": "1"
+        ]
+
+        let personalEmail = "personal@example.com"
+        let aliasEmail = "work-alias@example.com"
+        let botEmail = "364063943+repropertyx-bot@users.noreply.github.com"
+
+        // 1. Initialize primary key via CLI
+        let init1 = runCommand(binURL.path, args: ["init", "--email", personalEmail, "--auth-mode", "hybrid"], env: env)
+        XCTAssertEqual(init1.status, 0, "primary init failed: \(init1.stderr)")
+
+        // 2. Re-running init with SAME email without --force must fail
+        let dupInit = runCommand(binURL.path, args: ["init", "--email", personalEmail, "--auth-mode", "hybrid"], env: env)
+        XCTAssertNotEqual(dupInit.status, 0)
+
+        // 3. Running init with a NEW bot email creates an additional independent Secure Enclave key!
+        let initBot = runCommand(binURL.path, args: ["init", "--email", botEmail, "--auth-mode", "hybrid"], env: env)
+        XCTAssertEqual(initBot.status, 0, "bot init failed: \(initBot.stderr)")
+
+        // 4. Add an alias email to the primary key
+        let addAlias = runCommand(binURL.path, args: ["add-email", aliasEmail], env: env)
+        XCTAssertEqual(addAlias.status, 0, "add-email failed: \(addAlias.stderr)")
+
+        // 5. Export both public keys and verify they are distinct valid keys
+        let pubPersonal = runCommand(binURL.path, args: ["export-public"], env: env)
+        let pubBot = runCommand(binURL.path, args: ["export-public", "--email", botEmail], env: env)
+        XCTAssertEqual(pubPersonal.status, 0)
+        XCTAssertEqual(pubBot.status, 0)
+        XCTAssertNotEqual(pubPersonal.stdout, pubBot.stdout)
+
+        let listRes = runCommand(binURL.path, args: ["list"], env: env)
+        XCTAssertEqual(listRes.status, 0)
+        XCTAssertTrue(listRes.stdout.contains(personalEmail))
+        XCTAssertTrue(listRes.stdout.contains(aliasEmail))
+        XCTAssertTrue(listRes.stdout.contains(botEmail))
+
+        let store = ConfigStore(homeDir: homeDir)
+        let cfg = try store.loadConfig()
+        XCTAssertEqual(store.allResolvedKeys(config: cfg).count, 2)
+
+        let allowedContent = try store.loadAllowedSigners()
+        XCTAssertTrue(allowedContent.contains(personalEmail))
+        XCTAssertTrue(allowedContent.contains(aliasEmail))
+        XCTAssertTrue(allowedContent.contains(botEmail))
+
+        // Start in-process agent with MockAuthProvider + real SecureEnclaveSigner
+        let mockAuth = MockAuthProvider()
+        let session = AgentSession(store: store, signer: SecureEnclaveSigner(), authProvider: mockAuth)
+        let server = AgentServer(store: store, session: session)
+        let stoppedExp = expectation(description: "multi-key server stopped")
+        DispatchQueue.global().async {
+            try? server.start()
+            stoppedExp.fulfill()
+        }
+        defer {
+            let c = AgentClient(store: store)
+            _ = try? c.send(AgentRequest(action: .shutdown), autoStart: false)
+            wait(for: [stoppedExp], timeout: 5.0)
+        }
+
+        let client = AgentClient(store: store)
+        for _ in 0..<40 where !client.isRunning() {
+            usleep(50_000)
+        }
+        XCTAssertTrue(client.isRunning())
+
+        // 6. Commit in repoPrimary with primary key
+        XCTAssertEqual(runCommand("/usr/bin/git", args: ["init"], cwd: repoPrimary, env: env).status, 0)
+        XCTAssertEqual(runCommand("/usr/bin/git", args: ["config", "user.name", "Personal"], cwd: repoPrimary, env: env).status, 0)
+        XCTAssertEqual(runCommand("/usr/bin/git", args: ["config", "user.email", personalEmail], cwd: repoPrimary, env: env).status, 0)
+        XCTAssertEqual(runCommand(binURL.path, args: ["setup-git", "--local"], cwd: repoPrimary, env: env).status, 0)
+        try Data("primary\n".utf8).write(to: repoPrimary.appendingPathComponent("a.txt"))
+        XCTAssertEqual(runCommand("/usr/bin/git", args: ["add", "a.txt"], cwd: repoPrimary, env: env).status, 0)
+        let c1 = runCommand("/usr/bin/git", args: ["commit", "-S", "-m", "Personal commit"], cwd: repoPrimary, env: env)
+        XCTAssertEqual(c1.status, 0, "primary commit failed: \(c1.stderr)")
+        let v1 = runCommand("/usr/bin/git", args: ["verify-commit", "HEAD"], cwd: repoPrimary, env: env)
+        XCTAssertEqual(v1.status, 0, "primary verify failed: \(v1.stderr)")
+        XCTAssertTrue(v1.stderr.contains("Good \"git\" signature for \(personalEmail)"))
+
+        // 7. Commit in repoBot with bot key (auto-routed by `-f` public key!)
+        XCTAssertEqual(runCommand("/usr/bin/git", args: ["init"], cwd: repoBot, env: env).status, 0)
+        XCTAssertEqual(runCommand("/usr/bin/git", args: ["config", "user.name", "repropertyx-bot"], cwd: repoBot, env: env).status, 0)
+        let setupBot = runCommand(binURL.path, args: ["setup-git", "--local", "--email", botEmail, "--set-user-email"], cwd: repoBot, env: env)
+        XCTAssertEqual(setupBot.status, 0, "setup-git bot failed: \(setupBot.stderr)")
+        try Data("bot\n".utf8).write(to: repoBot.appendingPathComponent("b.txt"))
+        XCTAssertEqual(runCommand("/usr/bin/git", args: ["add", "b.txt"], cwd: repoBot, env: env).status, 0)
+        let c2 = runCommand("/usr/bin/git", args: ["commit", "-S", "-m", "Bot commit"], cwd: repoBot, env: env)
+        XCTAssertEqual(c2.status, 0, "bot commit failed: \(c2.stderr)")
+        let v2 = runCommand("/usr/bin/git", args: ["verify-commit", "HEAD"], cwd: repoBot, env: env)
+        XCTAssertEqual(v2.status, 0, "bot verify failed: \(v2.stderr)")
+        XCTAssertTrue(v2.stderr.contains("Good \"git\" signature for \(botEmail)"), "Expected bot principal:\n\(v2.stderr)")
+
+        // Both commits reused the single active <=5m session (only 1 auth prompt total!)
+        XCTAssertEqual(mockAuth.touchIDCalls, 1)
+
+        // 8. Remove bot key cleanly while preserving primary key
+        let rmBot = runCommand(binURL.path, args: ["remove", "--email", botEmail], env: env)
+        XCTAssertEqual(rmBot.status, 0, "remove bot failed: \(rmBot.stderr)")
+        let cfgAfter = try store.loadConfig()
+        XCTAssertEqual(store.allResolvedKeys(config: cfgAfter).count, 1)
+    }
+
     // MARK: - Helpers
 
     private func runCommand(

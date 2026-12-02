@@ -18,7 +18,7 @@
         <a href="https://github.com/yongjhih" target="_blank" rel="noopener">yongjhih</a>
         <span class="sep" aria-hidden="true">/</span>
         <a class="repo-name" href="#overview">secure-enclave-ssh-key</a>
-        <span class="label">v0.1.0</span>
+        <span class="label">v0.2.0</span>
       </div>
 
       <div class="header-controls">
@@ -693,7 +693,11 @@ se-ssh-key lock</code></pre>
             <tbody>
               <tr>
                 <td><code>se-ssh-key init [options]</code></td>
-                <td><span class="lang-zh">產生 Secure Enclave P-256 SSH 簽章金鑰與 <code>allowed_signers</code>（<code>--email</code>、<code>--auth-mode</code>、<code>--ttl</code>、<code>--setup-git</code>）</span><span class="lang-en">Generate Secure Enclave P-256 SSH signing key &amp; <code>allowed_signers</code> (<code>--email</code>, <code>--auth-mode</code>, <code>--ttl</code>, <code>--setup-git</code>)</span></td>
+                <td><span class="lang-zh">產生 Secure Enclave P-256 SSH 簽章金鑰；帶新 <code>--email</code> 可新增獨立 Bot / 工作金鑰並自動更新 <code>allowed_signers</code></span><span class="lang-en">Generate Secure Enclave P-256 SSH signing key; re-run with a new <code>--email</code> to add an independent bot/work key</span></td>
+              </tr>
+              <tr>
+                <td><code>se-ssh-key list / add-email / remove</code></td>
+                <td><span class="lang-zh">列出所有金鑰、為既有金鑰新增別名 email（同帳號多信箱）或移除額外金鑰</span><span class="lang-en">List all managed keys, attach alias emails to an existing key, or remove an additional key</span></td>
               </tr>
               <tr>
                 <td><code>se-ssh-key status</code></td>

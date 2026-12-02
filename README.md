@@ -131,23 +131,41 @@ se-ssh-key verify -n release -s artifact.tar.gz.sig artifact.tar.gz
 
 ---
 
+### 7. Multiple Emails & Bot Accounts (Multi-Key + Alias Principals)
+
+- **Separate GitHub account / Bot account** (GitHub forbids reusing the same SSH key across accounts): re-run `se-ssh-key init` with a new `--email` to create an independent Secure Enclave key alongside your primary key. All keys share the same `se-ssh-key agent`, auto-route by `-f`, and automatically merge into `~/.se-ssh-key/allowed_signers`:
+  ```bash
+  se-ssh-key init --email "364063943+repropertyx-bot@users.noreply.github.com" --name bot
+  se-ssh-key export-public --email "364063943+repropertyx-bot@users.noreply.github.com"
+  se-ssh-key setup-git --local --email "364063943+repropertyx-bot@users.noreply.github.com" --set-user-email
+  ```
+- **Multiple verified emails on the same GitHub account**: bind additional principal emails to your existing key so `git verify-commit` recognizes all of them:
+  ```bash
+  se-ssh-key add-email "work@company.com"
+  ```
+
+---
+
 ## CLI Reference
 
 | Command | Description |
 | :--- | :--- |
-| `se-ssh-key init [options]` | Generate a Secure Enclave P-256 SSH signing key (`--email`, `--comment`, `--auth-mode touchid\|hybrid`, `--ttl 1..300`, `--setup-git`, `--force`) |
-| `se-ssh-key status` | Show key ID, SHA-256 fingerprint, agent state, auth mode, Passkey status, and remaining unlock seconds |
+| `se-ssh-key init [options]` | Generate a Secure Enclave P-256 SSH signing key; re-run with a new `--email` to add a bot/work key (`--email`, `--name`, `--comment`, `--auth-mode touchid\|hybrid`, `--ttl 1..300`, `--setup-git`, `--global\|--local`, `--force`) |
+| `se-ssh-key list` | List all managed Secure Enclave SSH signing keys (primary + additional) |
+| `se-ssh-key status` | Show key ID, SHA-256 fingerprint, agent state, extra keys, auth mode, Passkey status, and remaining unlock seconds |
 | `se-ssh-key unlock [--touchid\|--passkey]` | Manually activate the signing window (max 300s) |
 | `se-ssh-key lock` | Immediately lock and invalidate the active `LAContext` / session |
-| `se-ssh-key export-public` | Print OpenSSH public key line (`ecdsa-sha2-nistp256 ...`) |
-| `se-ssh-key export-allowed-signers` | Print OpenSSH `allowed_signers` line for local / team verification |
-| `se-ssh-key sign [-n <ns>] [--hash sha512\|sha256] [<file>]` | Sign a file (`<file>.sig`) or stdin (`SSHSIG` to stdout) |
-| `se-ssh-key verify -s <sigfile> [-n <ns>] [<file>]` | Verify an `SSHSIG` signature natively using CryptoKit |
+| `se-ssh-key export-public [--email ...\|--key ...]` | Print OpenSSH public key line (`ecdsa-sha2-nistp256 ...`) |
+| `se-ssh-key export-allowed-signers` | Print combined OpenSSH `allowed_signers` for all managed keys |
+| `se-ssh-key add-email <email> [--key ...]` | Add an alias principal email to an existing key and update `allowed_signers` |
+| `se-ssh-key remove (--email ...\|--key ...)` | Remove an additional managed key |
+| `se-ssh-key sign [--email ...\|--key ...] [-n <ns>] [--hash sha512\|sha256] [<file>]` | Sign a file (`<file>.sig`) or stdin (`SSHSIG` to stdout) |
+| `se-ssh-key verify -s <sigfile> [-n <ns>] [--email ...\|--key ...] [<file>]` | Verify an `SSHSIG` signature natively using CryptoKit |
 | `se-ssh-key passkey register [--label ...]` | Register a WebAuthn/FIDO2 Passkey via ephemeral `http://localhost:<port>` |
 | `se-ssh-key passkey auth` | Verify registered Passkey interactively |
 | `se-ssh-key passkey remove` | Remove registered Passkey |
 | `se-ssh-key config [--ttl 1..300] [--prefer-auth touchid\|passkey]` | Update runtime TTL cap and default re-activation method |
-| `se-ssh-key setup-git [--global\|--local] [--no-allowed-signers]` | Configure `gpg.format=ssh`, `gpg.ssh.program`, `user.signingkey`, `gpg.ssh.allowedSignersFile` |
+| `se-ssh-key setup-git [--global\|--local] [--email ...\|--key ...] [--set-user-email] [--no-allowed-signers]` | Configure `gpg.format=ssh`, `gpg.ssh.program`, `user.signingkey`, `gpg.ssh.allowedSignersFile` |
 | `se-ssh-key agent [--foreground] [--tcp-port <PORT>] [--stop]` | Manage local signing agent & authenticated localhost TCP bridge (default port `19824`) for Docker / Dev Containers (`bin/se-ssh-key-remote`) |
 
 ---

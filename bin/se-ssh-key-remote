@@ -99,8 +99,8 @@ def load_config() -> dict:
         return json.load(f)
 
 
-def build_pubkey_blob(config: dict) -> bytes:
-    x963 = base64.b64decode(config["publicKeyX963Base64"])
+def build_pubkey_blob_from_b64(x963_b64: str) -> bytes:
+    x963 = base64.b64decode(x963_b64)
     if len(x963) != 65 or x963[0] != 0x04:
         raise RuntimeError("Invalid stored P-256 public key in config.json")
     return (
@@ -108,6 +108,24 @@ def build_pubkey_blob(config: dict) -> bytes:
         + ssh_string(CURVE_NAME.encode("ascii"))
         + ssh_string(x963)
     )
+
+
+def all_managed_keys(config: dict) -> List[Tuple[dict, bytes]]:
+    entries = [
+        (
+            {
+                "id": "default",
+                "keyID": config["keyID"],
+                "fingerprint": config["fingerprint"],
+                "principal": config["principal"],
+                "extraPrincipals": config.get("extraPrincipals") or [],
+            },
+            build_pubkey_blob_from_b64(config["publicKeyX963Base64"]),
+        )
+    ]
+    for extra in config.get("additionalKeys") or []:
+        entries.append((extra, build_pubkey_blob_from_b64(extra["publicKeyX963Base64"])))
+    return entries
 
 
 def prepare_sshsig(message: bytes, namespace: str, hash_alg: str) -> bytes:
@@ -163,25 +181,39 @@ def parse_pubkey_line(line: str) -> Optional[Tuple[str, bytes]]:
         return None
 
 
-def key_matches(key_file: Optional[str], config: dict, pubkey_blob: bytes) -> bool:
+def find_matching_key(key_file: Optional[str], config: dict) -> Optional[Tuple[dict, bytes]]:
+    keys = all_managed_keys(config)
     if not key_file:
-        return True
-    if key_file == config.get("fingerprint") or key_file.upper() == config.get("keyID", "").upper():
-        return True
+        return keys[0]
+    kf_lower = key_file.lower()
+    kf_upper = key_file.upper()
+    for entry, blob in keys:
+        principals = [entry.get("principal", "")] + (entry.get("extraPrincipals") or [])
+        if (
+            key_file == entry.get("fingerprint")
+            or kf_upper == entry.get("keyID", "").upper()
+            or kf_lower == entry.get("id", "").lower()
+            or any(kf_lower == p.lower() for p in principals)
+        ):
+            return entry, blob
     parsed = parse_pubkey_line(key_file)
-    if parsed and parsed[0] == KEY_TYPE and parsed[1] == pubkey_blob:
-        return True
+    if parsed and parsed[0] == KEY_TYPE:
+        for entry, blob in keys:
+            if parsed[1] == blob:
+                return entry, blob
     expanded = os.path.expanduser(key_file)
     if os.path.exists(expanded):
         try:
             with open(expanded, "r", encoding="utf-8") as f:
                 for line in f:
                     p = parse_pubkey_line(line)
-                    if p and p[0] == KEY_TYPE and p[1] == pubkey_blob:
-                        return True
+                    if p and p[0] == KEY_TYPE:
+                        for entry, blob in keys:
+                            if p[1] == blob:
+                                return entry, blob
         except OSError:
             pass
-    return False
+    return None
 
 
 def exec_real_ssh_keygen(args: List[str]) -> None:
@@ -241,13 +273,14 @@ def parse_ssh_keygen_args(args: List[str]) -> dict:
     }
 
 
-def sign_message(config: dict, pubkey_blob: bytes, message: bytes, namespace: str, hash_alg: str) -> str:
+def sign_message(entry: dict, pubkey_blob: bytes, message: bytes, namespace: str, hash_alg: str) -> str:
     signed_data = prepare_sshsig(message, namespace, hash_alg)
     resp = send_request({
         "action": "sign",
         "payloadBase64": base64.b64encode(signed_data).decode("ascii"),
+        "keyID": entry.get("keyID"),
         "authMethod": "auto",
-        "reason": f"Sign {namespace} payload from remote container ({config.get('keyID', '')})",
+        "reason": f"Sign {namespace} payload from remote container ({entry.get('keyID', '')})",
     })
     if not resp.get("ok") or not resp.get("signatureBase64"):
         raise RuntimeError(resp.get("error") or "Host agent failed to sign")
@@ -304,13 +337,15 @@ def main(argv: List[str]) -> int:
 
     try:
         config = load_config()
-        pubkey_blob = build_pubkey_blob(config)
+        matched = find_matching_key(parsed["key_file"], config)
     except Exception:
         exec_real_ssh_keygen(argv)
         return 1
 
-    if not key_matches(parsed["key_file"], config, pubkey_blob):
+    if not matched:
         exec_real_ssh_keygen(argv)
+        return 1
+    entry, pubkey_blob = matched
 
     namespace = parsed["namespace"]
     if not namespace:
@@ -320,13 +355,13 @@ def main(argv: List[str]) -> int:
     files = parsed["files"]
     if not files or (len(files) == 1 and files[0] == "-"):
         msg = sys.stdin.buffer.read()
-        armored = sign_message(config, pubkey_blob, msg, namespace, parsed["hash_alg"])
+        armored = sign_message(entry, pubkey_blob, msg, namespace, parsed["hash_alg"])
         sys.stdout.write(armored)
     else:
         for fp in files:
             with open(fp, "rb") as f:
                 msg = f.read()
-            armored = sign_message(config, pubkey_blob, msg, namespace, parsed["hash_alg"])
+            armored = sign_message(entry, pubkey_blob, msg, namespace, parsed["hash_alg"])
             sig_path = fp + ".sig"
             with open(sig_path, "w", encoding="utf-8") as f:
                 f.write(armored)
